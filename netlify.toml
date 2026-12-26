@@ -1,0 +1,23 @@
+# Netlify configuration for Hardware Lab Assistant
+[build]
+  publish = "."
+  functions = "netlify/functions"
+
+[functions]
+  # Bundle functions cleanly with Node's built-in fetch (Node 18+)
+  node_bundler = "esbuild"
+
+# Optional friendly alias so both /api/analyze and /.netlify/functions/analyze work
+[[redirects]]
+  from = "/api/analyze"
+  to = "/.netlify/functions/analyze"
+  status = 200
+
+# Basic security & camera permissions headers
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(self), microphone=()"

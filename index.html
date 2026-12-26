@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b0f14" />
+  <title>Hardware Lab Assistant</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="4" width="16" height="16" rx="2" />
+            <rect x="9" y="9" width="6" height="6" />
+            <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3" />
+          </svg>
+        </div>
+        <div>
+          <h1>Hardware Lab Assistant</h1>
+          <p class="subtitle">AI-guided breadboard &amp; wiring checker</p>
+        </div>
+      </div>
+
+      <!-- Step Indicator Navigation -->
+      <nav class="stepper" aria-label="Setup steps">
+        <button type="button" class="step-pill active" data-step-target="1">
+          <span class="step-num">1</span>
+          <span class="step-label">Parts</span>
+        </button>
+        <button type="button" class="step-pill" data-step-target="2">
+          <span class="step-num">2</span>
+          <span class="step-label">Camera</span>
+        </button>
+        <button type="button" class="step-pill" data-step-target="3">
+          <span class="step-num">3</span>
+          <span class="step-label">Feedback</span>
+        </button>
+      </nav>
+    </header>
+
+    <main class="main-content">
+      <!-- STEP 1: COMPONENT CART UI -->
+      <section id="step-1" class="step-panel active" aria-labelledby="step-1-heading">
+        <div class="panel-header">
+          <div>
+            <p class="eyebrow">Step 1 of 3</p>
+            <h2 id="step-1-heading">Select Your Components</h2>
+            <p class="panel-desc">Pick the parts on your desk and describe what you are building.</p>
+          </div>
+          <div class="cart-badge" id="cart-summary-badge" aria-live="polite">
+            <span id="cart-total-count">0</span> items selected
+          </div>
+        </div>
+
+        <!-- Project Goal Input -->
+        <div class="card goal-card">
+          <label for="project-goal" class="field-label">Project Goal</label>
+          <input
+            type="text"
+            id="project-goal"
+            class="text-input"
+            placeholder="e.g., Blink an LED on Arduino Uno pin 13 using a 220Ω resistor"
+            autocomplete="off"
+          />
+          <div class="quick-goals" aria-label="Example project goals">
+            <button type="button" class="chip-btn" data-goal="Blink an LED on Arduino Uno pin 13 with a 220Ω resistor">LED Blink</button>
+            <button type="button" class="chip-btn" data-goal="Trigger a buzzer when HC-SR04 detects an object closer than 15 cm">Distance Alarm</button>
+            <button type="button" class="chip-btn" data-goal="Read temperature and humidity from DHT11 on ESP32">DHT11 Monitor</button>
+            <button type="button" class="chip-btn" data-goal="Sweep a servo motor from 0 to 180 degrees with Arduino Uno">Servo Sweep</button>
+          </div>
+        </div>
+
+        <!-- Store-style Component Grid -->
+        <div id="component-grid" class="component-grid" role="list" aria-label="Hardware components">
+          <!-- Populated by app.js -->
+        </div>
+
+        <!-- Add Custom Component -->
+        <form id="custom-item-form" class="card custom-item-card" novalidate>
+          <div class="custom-item-fields">
+            <label for="custom-item-input" class="field-label">Add Custom Item</label>
+            <div class="inline-form-row">
+              <input
+                type="text"
+                id="custom-item-input"
+                class="text-input"
+                placeholder="e.g., 10kΩ Potentiometer, Push Button, OLED Display..."
+                maxlength="60"
+                autocomplete="off"
+              />
+              <button type="submit" class="btn btn-secondary">
+                + Add Item
+              </button>
+            </div>
+            <p id="custom-item-error" class="form-hint error-text" role="alert" hidden></p>
+          </div>
+        </form>
+
+        <!-- Step 1 Sticky Footer CTA -->
+        <div class="action-bar">
+          <div class="selected-preview" id="selected-preview">
+            No components selected yet.
+          </div>
+          <div class="action-buttons">
+            <button type="button" id="clear-cart-btn" class="btn btn-ghost" hidden>Clear All</button>
+            <button type="button" id="to-camera-btn" class="btn btn-primary">
+              Open Camera Workbench
+              <span aria-hidden="true">→</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 2: LIVE CAMERA WORKBENCH -->
+      <section id="step-2" class="step-panel" aria-labelledby="step-2-heading" hidden>
+        <div class="panel-header">
+          <div>
+            <p class="eyebrow">Step 2 of 3</p>
+            <h2 id="step-2-heading">Live Camera Workbench</h2>
+            <p class="panel-desc">Hold your camera flat above the breadboard and capture a sharp snapshot.</p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" data-step-target="1">
+            ← Edit Parts
+          </button>
+        </div>
+
+        <!-- Active Build Context Strip -->
+        <div class="context-strip">
+          <div class="context-item">
+            <span class="context-label">Goal</span>
+            <span id="context-goal-text" class="context-value">Not set</span>
+          </div>
+          <div class="context-item">
+            <span class="context-label">Parts</span>
+            <span id="context-parts-text" class="context-value">None selected</span>
+          </div>
+        </div>
+
+        <!-- Camera Viewport Card -->
+        <div class="card camera-card">
+          <div class="viewport-wrapper" id="viewport-wrapper">
+            <video
+              id="camera-video"
+              autoplay
+              playsinline
+              muted
+              aria-label="Live camera preview of your hardware setup"
+            ></video>
+
+            <!-- Frozen Snapshot Preview while analyzing -->
+            <img
+              id="snapshot-preview"
+              alt="Captured circuit snapshot"
+              hidden
+            />
+
+            <!-- Clean Framing Corners -->
+            <div class="frame-guides" aria-hidden="true">
+              <span class="corner tl"></span>
+              <span class="corner tr"></span>
+              <span class="corner bl"></span>
+              <span class="corner br"></span>
+            </div>
+
+            <!-- Top-down Lighting Tip Overlay -->
+            <div class="lighting-overlay" id="lighting-overlay">
+              <svg class="tip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+              </svg>
+              <span><strong>Top-down tip:</strong> Hold camera flat above the breadboard, use bright even light, and spread overlapping wires apart.</span>
+            </div>
+
+            <!-- Camera Placeholder / Error Overlay -->
+            <div class="camera-state-overlay" id="camera-state-overlay">
+              <div class="camera-state-box">
+                <p id="camera-state-title" class="state-title">Camera ready</p>
+                <p id="camera-state-message" class="state-msg">
+                  Tap "Start Camera" to inspect your circuit using your rear camera or webcam.
+                </p>
+                <div class="state-actions">
+                  <button type="button" id="retry-camera-btn" class="btn btn-primary btn-sm">
+                    Start Camera
+                  </button>
+                  <label class="btn btn-secondary btn-sm file-upload-label">
+                    Upload Photo
+                    <input type="file" id="fallback-file-input" accept="image/*" capture="environment" hidden />
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <!-- Analyzing Spinner Overlay -->
+            <div class="analyzing-overlay" id="analyzing-overlay" hidden aria-live="assertive">
+              <div class="spinner" aria-hidden="true"></div>
+              <p class="analyzing-title">Inspecting your setup...</p>
+              <p class="analyzing-sub">Checking pin connections, polarity, and safety hazards.</p>
+            </div>
+          </div>
+
+          <!-- Hidden canvas used to capture JPEG base64 snapshot -->
+          <canvas id="capture-canvas" hidden></canvas>
+
+          <!-- Camera Controls -->
+          <div class="camera-controls">
+            <div class="camera-secondary-controls">
+              <button type="button" id="toggle-camera-btn" class="btn btn-secondary btn-sm">
+                Start Camera
+              </button>
+              <label class="btn btn-ghost btn-sm file-upload-label">
+                Upload Snapshot
+                <input type="file" id="toolbar-file-input" accept="image/*" hidden />
+              </label>
+            </div>
+
+            <button type="button" id="check-setup-btn" class="btn btn-primary btn-lg" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                <circle cx="12" cy="13" r="4" />
+              </svg>
+              Check My Setup
+            </button>
+          </div>
+
+          <p id="camera-error-banner" class="inline-alert error-alert" role="alert" hidden></p>
+        </div>
+      </section>
+
+      <!-- STEP 3: FEEDBACK & VOICE -->
+      <section id="step-3" class="step-panel" aria-labelledby="step-3-heading" hidden>
+        <div class="panel-header">
+          <div>
+            <p class="eyebrow">Step 3 of 3</p>
+            <h2 id="step-3-heading">Inspection Feedback</h2>
+            <p class="panel-desc">Review status, safety checks, and spoken next-step guidance.</p>
+          </div>
+          <div class="voice-toggle-wrap">
+            <label class="toggle-switch">
+              <input type="checkbox" id="auto-speak-toggle" checked />
+              <span class="toggle-slider" aria-hidden="true"></span>
+              <span class="toggle-label">Auto-speak</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="feedback-layout">
+          <!-- Status & Instruction Card -->
+          <div id="status-card" class="card status-card status-pending" aria-live="polite">
+            <div class="status-header">
+              <div class="status-icon-wrap" id="status-icon" aria-hidden="true"></div>
+              <div>
+                <p class="status-kicker" id="status-kicker">Waiting for snapshot</p>
+                <h3 id="status-title" class="status-title">No inspection yet</h3>
+              </div>
+            </div>
+
+            <!-- Safety Warning Banner (shown prominently when present) -->
+            <div id="safety-warning-box" class="safety-banner" role="alert" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                <line x1="12" y1="9" x2="12" y2="13" />
+                <line x1="12" y1="17" x2="12.01" y2="17" />
+              </svg>
+              <div>
+                <strong class="safety-heading">Safety Warning</strong>
+                <p id="safety-warning-text"></p>
+              </div>
+            </div>
+
+            <!-- Detected Issue Block -->
+            <div class="feedback-block">
+              <span class="feedback-label">Detected Issue</span>
+              <p id="detected-issue-text" class="feedback-body">
+                Capture a snapshot on the Camera Workbench to inspect your setup.
+              </p>
+            </div>
+
+            <!-- Next Instruction Block -->
+            <div class="feedback-block instruction-block">
+              <span class="feedback-label">Next Instruction</span>
+              <p id="next-instruction-text" class="feedback-instruction">
+                —
+              </p>
+            </div>
+
+            <!-- Voice & Retake Actions -->
+            <div class="feedback-actions">
+              <button type="button" id="speak-btn" class="btn btn-secondary" disabled>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+                </svg>
+                <span id="speak-btn-label">Read Aloud</span>
+              </button>
+              <button type="button" id="stop-speak-btn" class="btn btn-ghost" hidden>
+                Stop Voice
+              </button>
+              <button type="button" id="scan-again-btn" class="btn btn-primary">
+                Check Again
+              </button>
+            </div>
+            <p id="voice-status-note" class="form-hint" hidden></p>
+          </div>
+
+          <!-- Captured Snapshot Reference -->
+          <div class="card snapshot-card">
+            <div class="snapshot-card-head">
+              <span class="feedback-label">Analyzed Snapshot</span>
+              <span id="snapshot-timestamp" class="timestamp-text"></span>
+            </div>
+            <div class="snapshot-frame">
+              <img id="feedback-snapshot-img" alt="Last analyzed hardware circuit snapshot" hidden />
+              <div id="feedback-snapshot-empty" class="snapshot-empty">
+                No snapshot captured yet.
+              </div>
+            </div>
+            <div class="snapshot-meta">
+              <p><strong>Safety habit:</strong> Always disconnect USB or battery power before moving jumper wires, and verify VCC and GND pins.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <p>Requests route securely through <code>/.netlify/functions/analyze</code> — your API key stays server-side.</p>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
