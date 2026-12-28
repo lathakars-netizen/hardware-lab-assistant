@@ -14,6 +14,8 @@
   const ANALYZE_ENDPOINT = "/.netlify/functions/analyze";
   const MAX_CAPTURE_WIDTH = 1280;
   const JPEG_QUALITY = 0.82;
+  const HISTORY_STORAGE_KEY = "hardware-lab-assistant:step-history";
+  const MAX_HISTORY_ITEMS = 50;
 
   /* ------------------------------------------------------------------------
      Inline SVG icons for component cards (zero external dependencies)
@@ -63,7 +65,8 @@
     stream: null,
     isAnalyzing: false,
     lastSnapshotDataUrl: "",
-    lastFeedback: null
+    lastFeedback: null,
+    stepHistory: []
   };
 
   /* ------------------------------------------------------------------------
@@ -123,7 +126,13 @@
     voiceStatusNote: document.getElementById("voice-status-note"),
     feedbackSnapshotImg: document.getElementById("feedback-snapshot-img"),
     feedbackSnapshotEmpty: document.getElementById("feedback-snapshot-empty"),
-    snapshotTimestamp: document.getElementById("snapshot-timestamp")
+    snapshotTimestamp: document.getElementById("snapshot-timestamp"),
+
+    // Step History & Checklist
+    historyCountBadge: document.getElementById("history-count-badge"),
+    clearHistoryBtn: document.getElementById("clear-history-btn"),
+    historyEmptyState: document.getElementById("history-empty-state"),
+    stepHistoryList: document.getElementById("step-history-list")
   };
 
   /* ------------------------------------------------------------------------
@@ -508,6 +517,9 @@
 
       state.lastFeedback = normalized;
       renderFeedback(normalized, imageBase64);
+      if (normalized.step_correct) {
+        logVerifiedStep(normalized, payload.goal);
+      }
       goToStep(3);
 
       if (els.autoSpeakToggle.checked) {
@@ -639,6 +651,149 @@
   }
 
   /* ------------------------------------------------------------------------
+     Step History & Checklist (persisted in localStorage)
+     ------------------------------------------------------------------------ */
+  function loadStepHistory() {
+    try {
+      const raw = window.localStorage.getItem(HISTORY_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter((entry) => entry && typeof entry === "object" && entry.id && entry.summary)
+        .map((entry) => ({
+          id: String(entry.id),
+          timestamp: typeof entry.timestamp === "string" ? entry.timestamp : "",
+          summary: String(entry.summary),
+          checked: Boolean(entry.checked)
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  function saveStepHistory() {
+    try {
+      window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(state.stepHistory));
+    } catch {
+      // Ignore storage quota or private-browsing errors silently
+    }
+  }
+
+  function formatHistorySummary(result, goalText) {
+    const raw =
+      result.next_instruction && result.next_instruction.trim()
+        ? result.next_instruction.trim()
+        : goalText || "Setup verified cleanly.";
+    const clean = raw.replace(/\s+/g, " ");
+    return clean.length > 140 ? `${clean.slice(0, 137)}…` : clean;
+  }
+
+  function logVerifiedStep(result, goalText) {
+    const now = new Date();
+    const timestamp = now.toLocaleString([], {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit"
+    });
+
+    const entry = {
+      id: `step-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      timestamp,
+      summary: formatHistorySummary(result, goalText),
+      checked: true
+    };
+
+    state.stepHistory.unshift(entry);
+    if (state.stepHistory.length > MAX_HISTORY_ITEMS) {
+      state.stepHistory = state.stepHistory.slice(0, MAX_HISTORY_ITEMS);
+    }
+
+    saveStepHistory();
+    renderStepHistory();
+  }
+
+  function toggleHistoryItem(id) {
+    const entry = state.stepHistory.find((item) => item.id === id);
+    if (!entry) return;
+    entry.checked = !entry.checked;
+    saveStepHistory();
+    renderStepHistory();
+  }
+
+  function clearStepHistory() {
+    state.stepHistory = [];
+    saveStepHistory();
+    renderStepHistory();
+  }
+
+  function renderStepHistory() {
+    const total = state.stepHistory.length;
+    const checkedCount = state.stepHistory.filter((item) => item.checked).length;
+
+    els.historyCountBadge.textContent =
+      total === 0 ? "0 verified" : `${checkedCount}/${total} done`;
+    els.clearHistoryBtn.hidden = total === 0;
+    els.historyEmptyState.hidden = total > 0;
+    els.stepHistoryList.innerHTML = "";
+
+    if (total === 0) return;
+
+    const fragment = document.createDocumentFragment();
+    state.stepHistory.forEach((item) => {
+      const li = document.createElement("li");
+      li.className = `history-item${item.checked ? " checked" : ""}`;
+
+      const label = document.createElement("label");
+      label.className = "history-check-label";
+
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.className = "history-checkbox";
+      checkbox.checked = item.checked;
+      checkbox.setAttribute(
+        "aria-label",
+        `Mark step "${item.summary}" as ${item.checked ? "unchecked" : "verified"}`
+      );
+      checkbox.addEventListener("change", () => toggleHistoryItem(item.id));
+
+      const box = document.createElement("span");
+      box.className = "history-check-box";
+      box.setAttribute("aria-hidden", "true");
+      box.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+
+      label.append(checkbox, box);
+
+      const body = document.createElement("div");
+      body.className = "history-item-body";
+
+      const summary = document.createElement("p");
+      summary.className = "history-item-summary";
+      summary.textContent = item.summary;
+
+      const meta = document.createElement("div");
+      meta.className = "history-item-meta";
+
+      const tag = document.createElement("span");
+      tag.className = "history-status-tag";
+      tag.textContent = item.checked ? "Verified" : "Pending review";
+
+      const ts = document.createElement("span");
+      ts.className = "timestamp-text";
+      ts.textContent = item.timestamp;
+
+      meta.append(tag, ts);
+      body.append(summary, meta);
+      li.append(label, body);
+      fragment.appendChild(li);
+    });
+
+    els.stepHistoryList.appendChild(fragment);
+  }
+
+  /* ------------------------------------------------------------------------
      Event Wiring & Initialization
      ------------------------------------------------------------------------ */
   function bindEvents() {
@@ -688,6 +843,7 @@
       stopSpeaking();
       goToStep(2);
     });
+    els.clearHistoryBtn.addEventListener("click", clearStepHistory);
 
     // Cleanly stop media stream & speech when leaving page
     window.addEventListener("beforeunload", () => {
@@ -696,6 +852,8 @@
     });
   }
 
+  state.stepHistory = loadStepHistory();
   renderComponents();
+  renderStepHistory();
   bindEvents();
 })();

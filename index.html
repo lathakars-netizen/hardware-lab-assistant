@@ -324,6 +324,25 @@
             </div>
           </div>
         </div>
+
+        <!-- Step History & Checklist (persisted in localStorage) -->
+        <section class="card history-card" aria-labelledby="history-heading">
+          <div class="history-header">
+            <div class="history-title-group">
+              <h3 id="history-heading" class="history-title">Step History &amp; Checklist</h3>
+              <span id="history-count-badge" class="history-count" aria-live="polite">0 verified</span>
+            </div>
+            <button type="button" id="clear-history-btn" class="btn btn-ghost btn-sm" hidden>
+              Clear History
+            </button>
+          </div>
+          <p id="history-empty-state" class="history-empty">
+            Verified setup steps (<strong>Setup Looks Good</strong>) will automatically be logged here and saved in your browser.
+          </p>
+          <ul id="step-history-list" class="history-list" aria-label="Verified step checklist">
+            <!-- Populated by app.js -->
+          </ul>
+        </section>
       </section>
     </main>
 
