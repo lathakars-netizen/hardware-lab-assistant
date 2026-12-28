@@ -15,7 +15,9 @@
   const MAX_CAPTURE_WIDTH = 1280;
   const JPEG_QUALITY = 0.82;
   const HISTORY_STORAGE_KEY = "hardware-lab-assistant:step-history";
+  const BLUEPRINT_STORAGE_KEY = "hardware-lab-assistant:blueprint";
   const MAX_HISTORY_ITEMS = 50;
+  const MAX_CHAT_HISTORY_ITEMS = 24;
 
   /* ------------------------------------------------------------------------
      Inline SVG icons for component cards (zero external dependencies)
@@ -64,10 +66,25 @@
     goal: "",
     stream: null,
     isAnalyzing: false,
+    isPlanning: false,
     lastSnapshotDataUrl: "",
     lastFeedback: null,
-    stepHistory: []
+    lastCheckedStepIndex: null,
+    lastAllCompleteAction: false,
+    stepHistory: [],
+    blueprint: createEmptyBlueprint()
   };
+
+  function createEmptyBlueprint() {
+    return {
+      projectGoal: "",
+      steps: [],
+      currentStepIndex: 0,
+      completedStepNumbers: [],
+      chatHistory: [],
+      detectedComponents: []
+    };
+  }
 
   /* ------------------------------------------------------------------------
      DOM References
@@ -81,8 +98,22 @@
     },
 
     // Step 1
+    plannerCard: document.querySelector(".planner-card"),
+    plannerChatThread: document.getElementById("planner-chat-thread"),
+    plannerPromptChips: document.querySelectorAll(".planner-chip"),
+    plannerForm: document.getElementById("planner-form"),
+    plannerInput: document.getElementById("planner-input"),
+    plannerSendBtn: document.getElementById("planner-send-btn"),
+    plannerSendLabel: document.getElementById("planner-send-label"),
+    plannerError: document.getElementById("planner-error"),
+    resetPlanBtn: document.getElementById("reset-plan-btn"),
+    blueprintCard: document.getElementById("blueprint-preview-card"),
+    blueprintHeading: document.getElementById("blueprint-heading"),
+    blueprintProgressBadge: document.getElementById("blueprint-progress-badge"),
+    blueprintStartBtn: document.getElementById("blueprint-start-btn"),
+    blueprintStepList: document.getElementById("blueprint-step-list"),
     goalInput: document.getElementById("project-goal"),
-    quickGoalButtons: document.querySelectorAll(".chip-btn"),
+    quickGoalButtons: document.querySelectorAll(".chip-btn:not(.planner-chip)"),
     componentGrid: document.getElementById("component-grid"),
     cartTotalCount: document.getElementById("cart-total-count"),
     selectedPreview: document.getElementById("selected-preview"),
@@ -95,6 +126,13 @@
     // Step 2
     contextGoalText: document.getElementById("context-goal-text"),
     contextPartsText: document.getElementById("context-parts-text"),
+    activeStepBanner: document.getElementById("active-step-banner"),
+    activeStepPill: document.getElementById("active-step-pill"),
+    activeStepTitle: document.getElementById("active-step-title"),
+    activeStepInstruction: document.getElementById("active-step-instruction"),
+    activeStepHint: document.getElementById("active-step-hint"),
+    prevBlueprintStepBtn: document.getElementById("prev-blueprint-step-btn"),
+    nextBlueprintStepBtn: document.getElementById("next-blueprint-step-btn"),
     video: document.getElementById("camera-video"),
     snapshotPreview: document.getElementById("snapshot-preview"),
     canvas: document.getElementById("capture-canvas"),
@@ -115,13 +153,21 @@
     statusIcon: document.getElementById("status-icon"),
     statusKicker: document.getElementById("status-kicker"),
     statusTitle: document.getElementById("status-title"),
+    feedbackStepBanner: document.getElementById("feedback-step-banner"),
+    feedbackStepLabel: document.getElementById("feedback-step-label"),
+    feedbackStepName: document.getElementById("feedback-step-name"),
     safetyWarningBox: document.getElementById("safety-warning-box"),
     safetyWarningText: document.getElementById("safety-warning-text"),
     detectedIssueText: document.getElementById("detected-issue-text"),
     nextInstructionText: document.getElementById("next-instruction-text"),
+    nextStepPreviewBox: document.getElementById("next-step-preview-box"),
+    nextStepBadge: document.getElementById("next-step-badge"),
+    nextStepTitle: document.getElementById("next-step-title"),
+    nextStepInstruction: document.getElementById("next-step-instruction"),
     speakBtn: document.getElementById("speak-btn"),
     speakBtnLabel: document.getElementById("speak-btn-label"),
     stopSpeakBtn: document.getElementById("stop-speak-btn"),
+    recheckPrevStepBtn: document.getElementById("recheck-prev-step-btn"),
     scanAgainBtn: document.getElementById("scan-again-btn"),
     voiceStatusNote: document.getElementById("voice-status-note"),
     feedbackSnapshotImg: document.getElementById("feedback-snapshot-img"),
@@ -158,6 +204,7 @@
 
     if (target === 2) {
       updateContextStrip();
+      renderActiveStepBanner();
       // Auto-start rear camera on entry if not already running
       if (!state.stream) {
         startCamera();
@@ -166,6 +213,540 @@
 
     // Scroll gently to top when switching views on mobile
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  /* ------------------------------------------------------------------------
+     AI Project Planner & Step-by-Step Blueprint (persisted in localStorage)
+     ------------------------------------------------------------------------ */
+  function normalizeBlueprintSteps(rawSteps) {
+    if (!Array.isArray(rawSteps)) return [];
+    return rawSteps
+      .filter((step) => step && typeof step === "object")
+      .map((step) => ({
+        title: typeof step.title === "string" ? step.title.trim() : "",
+        instruction: typeof step.instruction === "string" ? step.instruction.trim() : "",
+        checkHint: typeof step.checkHint === "string" ? step.checkHint.trim() : ""
+      }))
+      .filter((step) => step.title || step.instruction)
+      .map((step, idx) => ({
+        stepNumber: idx + 1,
+        title: step.title || `Step ${idx + 1}`,
+        instruction: step.instruction || step.title,
+        checkHint: step.checkHint || "Check that components and wires match this step clearly."
+      }));
+  }
+
+  function loadBlueprint() {
+    try {
+      const raw = window.localStorage.getItem(BLUEPRINT_STORAGE_KEY);
+      if (!raw) return createEmptyBlueprint();
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object") return createEmptyBlueprint();
+
+      const steps = normalizeBlueprintSteps(parsed.steps);
+      const validNums = new Set(steps.map((s) => s.stepNumber));
+      const completedStepNumbers = Array.isArray(parsed.completedStepNumbers)
+        ? Array.from(
+            new Set(
+              parsed.completedStepNumbers
+                .map((n) => Number(n))
+                .filter((n) => Number.isInteger(n) && validNums.has(n))
+            )
+          )
+        : [];
+
+      const rawIdx = Number(parsed.currentStepIndex);
+      const currentStepIndex =
+        steps.length > 0 && Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < steps.length
+          ? rawIdx
+          : 0;
+
+      const chatHistory = Array.isArray(parsed.chatHistory)
+        ? parsed.chatHistory
+            .filter((m) => m && typeof m === "object" && typeof m.text === "string" && m.text.trim())
+            .slice(-MAX_CHAT_HISTORY_ITEMS)
+            .map((m) => ({
+              role: m.role === "user" ? "user" : "model",
+              text: m.text.trim(),
+              meta: typeof m.meta === "string" ? m.meta.trim() : ""
+            }))
+        : [];
+
+      const detectedComponents = Array.isArray(parsed.detectedComponents)
+        ? parsed.detectedComponents
+            .map((name) => (typeof name === "string" ? name.trim() : ""))
+            .filter(Boolean)
+        : [];
+
+      return {
+        projectGoal: typeof parsed.projectGoal === "string" ? parsed.projectGoal.trim() : "",
+        steps,
+        currentStepIndex,
+        completedStepNumbers,
+        chatHistory,
+        detectedComponents
+      };
+    } catch {
+      return createEmptyBlueprint();
+    }
+  }
+
+  function saveBlueprint() {
+    try {
+      window.localStorage.setItem(BLUEPRINT_STORAGE_KEY, JSON.stringify(state.blueprint));
+    } catch {
+      // Ignore storage quota or private-browsing errors silently
+    }
+  }
+
+  function getCurrentBlueprintStep() {
+    const { steps, currentStepIndex } = state.blueprint;
+    if (!Array.isArray(steps) || steps.length === 0) return null;
+    const safeIdx = Math.max(0, Math.min(steps.length - 1, currentStepIndex));
+    return steps[safeIdx] || null;
+  }
+
+  function getNextBlueprintStep() {
+    const { steps, currentStepIndex } = state.blueprint;
+    if (!Array.isArray(steps) || steps.length === 0) return null;
+    const nextIdx = currentStepIndex + 1;
+    return nextIdx < steps.length ? steps[nextIdx] : null;
+  }
+
+  function isBlueprintStepCompleted(stepNumber) {
+    return state.blueprint.completedStepNumbers.includes(stepNumber);
+  }
+
+  function isBlueprintComplete() {
+    const { steps, completedStepNumbers } = state.blueprint;
+    return (
+      steps.length > 0 &&
+      steps.every((step) => completedStepNumbers.includes(step.stepNumber))
+    );
+  }
+
+  function normalizeComponentKey(str) {
+    return String(str || "")
+      .toLowerCase()
+      .replace(/ω/g, "ohm")
+      .replace(/ohms\b/g, "ohm")
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+  }
+
+  function findMatchingComponent(rawName) {
+    const trimmed = String(rawName || "").trim();
+    if (!trimmed) return null;
+    const lower = trimmed.toLowerCase();
+    const norm = normalizeComponentKey(trimmed);
+
+    // 1. Exact case-insensitive name match
+    const exact = state.components.find((comp) => comp.name.toLowerCase() === lower);
+    if (exact) return exact;
+
+    // 2. Normalized punctuation/omega-insensitive match
+    const normalized = state.components.find((comp) => normalizeComponentKey(comp.name) === norm);
+    if (normalized) return normalized;
+
+    // 3. Careful alias matching for the default catalog
+    const aliasChecks = [
+      { id: "arduino-uno", test: (k) => /\barduino\b/.test(k) && (/\buno\b/.test(k) || !/\b(nano|mega|leonardo|micro)\b/.test(k)) },
+      { id: "esp32", test: (k) => /\besp\s*32\b/.test(k) },
+      { id: "breadboard", test: (k) => /\bbreadboard\b/.test(k) },
+      { id: "jumper-wires", test: (k) => /\bjumper\b|\bdupont\b|\bm\s*m wires?\b|\bm\s*f wires?\b/.test(k) },
+      { id: "resistor-220", test: (k) => /\b220\s*(?:ohm|r)?\b/.test(k) && /resistor|220\s*(?:ohm|r)\b/.test(k) },
+      { id: "hc-sr04", test: (k) => /\bhc\s*sr\s*04\b|\bultrasonic\b/.test(k) },
+      { id: "buzzer", test: (k) => /\bbuzzer\b|\bpiezo\b/.test(k) },
+      { id: "servo-motor", test: (k) => /\bservo\b|\bsg\s*90\b/.test(k) },
+      { id: "dht11", test: (k) => /\bdht\s*11\b/.test(k) },
+      { id: "led", test: (k) => /\bled\b/.test(k) && !/\boled\b/.test(k) }
+    ];
+
+    for (const rule of aliasChecks) {
+      if (rule.test(norm)) {
+        const match = state.components.find((comp) => comp.id === rule.id);
+        if (match) return match;
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Auto-selects matching catalog/existing components (0 -> 1, preserving higher qtys)
+   * and appends any missing items as custom component cards.
+   */
+  function syncComponentsFromPlan(detectedNames) {
+    if (!Array.isArray(detectedNames) || detectedNames.length === 0) return [];
+
+    const appliedNames = [];
+    const seenIds = new Set();
+
+    detectedNames.forEach((rawName) => {
+      const cleanName = String(rawName || "").trim();
+      if (!cleanName) return;
+
+      const existing = findMatchingComponent(cleanName);
+      if (existing) {
+        if (!seenIds.has(existing.id)) {
+          existing.qty = Math.max(1, existing.qty);
+          seenIds.add(existing.id);
+          appliedNames.push(existing.name);
+        }
+      } else {
+        const newId = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        state.components.push({
+          id: newId,
+          name: cleanName,
+          tag: "AI Plan",
+          meta: "Added by planner",
+          icon: "custom",
+          qty: 1
+        });
+        seenIds.add(newId);
+        appliedNames.push(cleanName);
+      }
+    });
+
+    renderComponents();
+    return appliedNames;
+  }
+
+  function setPlannerError(message) {
+    if (!message) {
+      els.plannerError.hidden = true;
+      els.plannerError.textContent = "";
+      return;
+    }
+    els.plannerError.textContent = message;
+    els.plannerError.hidden = false;
+  }
+
+  function renderPlannerChat() {
+    els.plannerChatThread.innerHTML = "";
+    const fragment = document.createDocumentFragment();
+
+    const history = state.blueprint.chatHistory;
+    if (history.length === 0 && !state.isPlanning) {
+      const welcome = document.createElement("div");
+      welcome.className = "chat-msg chat-msg-model";
+
+      const role = document.createElement("span");
+      role.className = "chat-msg-role";
+      role.textContent = "Assistant";
+
+      const text = document.createElement("p");
+      text.className = "chat-msg-text";
+      text.textContent =
+        "Tell me what you want to build (and which board or sensors you have). I'll select your parts and generate a step-by-step wiring blueprint for the camera checker.";
+
+      welcome.append(role, text);
+      fragment.appendChild(welcome);
+    } else {
+      history.forEach((msg) => {
+        const bubble = document.createElement("div");
+        bubble.className = `chat-msg ${msg.role === "user" ? "chat-msg-user" : "chat-msg-model"}`;
+
+        const role = document.createElement("span");
+        role.className = "chat-msg-role";
+        role.textContent = msg.role === "user" ? "You" : "AI Planner";
+
+        const text = document.createElement("p");
+        text.className = "chat-msg-text";
+        text.textContent = msg.text;
+
+        bubble.append(role, text);
+
+        if (msg.meta) {
+          const meta = document.createElement("p");
+          meta.className = "chat-msg-meta";
+          meta.textContent = msg.meta;
+          bubble.appendChild(meta);
+        }
+
+        fragment.appendChild(bubble);
+      });
+    }
+
+    if (state.isPlanning) {
+      const loading = document.createElement("div");
+      loading.className = "chat-msg chat-msg-model";
+
+      const role = document.createElement("span");
+      role.className = "chat-msg-role";
+      role.textContent = "AI Planner";
+
+      const body = document.createElement("p");
+      body.className = "chat-msg-text chat-msg-loading";
+
+      const spinner = document.createElement("span");
+      spinner.className = "mini-spinner";
+      spinner.setAttribute("aria-hidden", "true");
+
+      const label = document.createElement("span");
+      label.textContent = "Drafting your parts list & step-by-step blueprint...";
+
+      body.append(spinner, label);
+      loading.append(role, body);
+      fragment.appendChild(loading);
+    }
+
+    els.plannerChatThread.appendChild(fragment);
+    els.plannerChatThread.scrollTop = els.plannerChatThread.scrollHeight;
+    els.resetPlanBtn.hidden = history.length === 0 && state.blueprint.steps.length === 0;
+  }
+
+  function renderBlueprintPreview() {
+    const { steps, currentStepIndex, completedStepNumbers, projectGoal } = state.blueprint;
+    const hasSteps = steps.length > 0;
+    els.blueprintCard.hidden = !hasSteps;
+    if (!hasSteps) return;
+
+    const doneCount = steps.filter((s) => completedStepNumbers.includes(s.stepNumber)).length;
+    const allDone = isBlueprintComplete();
+    const activeStep = getCurrentBlueprintStep();
+
+    els.blueprintHeading.textContent = projectGoal || state.goal || "Build Plan";
+    els.blueprintProgressBadge.textContent = `${doneCount}/${steps.length} verified`;
+    els.blueprintStartBtn.textContent = allDone
+      ? "All Steps Verified ✓"
+      : `Inspect Step ${activeStep.stepNumber} →`;
+
+    els.blueprintStepList.innerHTML = "";
+    const fragment = document.createDocumentFragment();
+
+    steps.forEach((step, idx) => {
+      const li = document.createElement("li");
+      const isActive = idx === currentStepIndex;
+      const isDone = isBlueprintStepCompleted(step.stepNumber);
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `blueprint-step${isActive ? " is-active" : ""}${isDone ? " is-done" : ""}`;
+      btn.setAttribute("aria-current", isActive ? "step" : "false");
+      btn.addEventListener("click", () => selectBlueprintStep(idx));
+
+      const num = document.createElement("span");
+      num.className = "bp-num";
+      num.textContent = isDone ? "✓" : String(step.stepNumber);
+
+      const body = document.createElement("div");
+      body.className = "bp-body";
+
+      const head = document.createElement("div");
+      head.className = "bp-head";
+
+      const title = document.createElement("span");
+      title.className = "bp-title";
+      title.textContent = step.title;
+      head.appendChild(title);
+
+      if (isActive && !allDone) {
+        const badge = document.createElement("span");
+        badge.className = "bp-badge bp-badge-active";
+        badge.textContent = "Active";
+        head.appendChild(badge);
+      } else if (isDone) {
+        const badge = document.createElement("span");
+        badge.className = "bp-badge bp-badge-done";
+        badge.textContent = "Verified";
+        head.appendChild(badge);
+      }
+
+      const instruction = document.createElement("p");
+      instruction.className = "bp-instruction";
+      instruction.textContent = step.instruction;
+
+      const check = document.createElement("p");
+      check.className = "bp-check";
+      const strong = document.createElement("strong");
+      strong.textContent = "Camera check: ";
+      check.append(strong, document.createTextNode(step.checkHint));
+
+      body.append(head, instruction, check);
+      btn.append(num, body);
+      li.appendChild(btn);
+      fragment.appendChild(li);
+    });
+
+    els.blueprintStepList.appendChild(fragment);
+  }
+
+  function updateCheckSetupButtonLabel() {
+    const activeStep = getCurrentBlueprintStep();
+    const label = activeStep ? `Check Step ${activeStep.stepNumber}` : "Check My Setup";
+    const iconSvg = els.checkSetupBtn.querySelector("svg");
+    els.checkSetupBtn.innerHTML = "";
+    if (iconSvg) {
+      els.checkSetupBtn.appendChild(iconSvg);
+    }
+    els.checkSetupBtn.appendChild(document.createTextNode(` ${label}`));
+  }
+
+  function renderActiveStepBanner() {
+    const { steps, currentStepIndex } = state.blueprint;
+    const hasSteps = steps.length > 0;
+    els.activeStepBanner.hidden = !hasSteps;
+    updateCheckSetupButtonLabel();
+
+    if (!hasSteps) return;
+
+    const allDone = isBlueprintComplete();
+    const step = getCurrentBlueprintStep();
+    els.activeStepBanner.classList.toggle("all-done", allDone);
+
+    if (allDone) {
+      els.activeStepPill.textContent = `All ${steps.length} steps verified`;
+      els.activeStepTitle.textContent = "Blueprint Complete";
+      els.activeStepInstruction.textContent =
+        "Every step in your blueprint has been verified. You can still re-check any step below or double-check wiring before powering on.";
+      els.activeStepHint.textContent = "";
+    } else {
+      els.activeStepPill.textContent = `Step ${step.stepNumber} of ${steps.length}`;
+      els.activeStepTitle.textContent = step.title;
+      els.activeStepInstruction.textContent = step.instruction;
+      els.activeStepHint.innerHTML = "";
+      const strong = document.createElement("strong");
+      strong.textContent = "Look for: ";
+      els.activeStepHint.append(strong, document.createTextNode(step.checkHint));
+    }
+
+    els.prevBlueprintStepBtn.disabled = currentStepIndex <= 0;
+    els.nextBlueprintStepBtn.disabled = currentStepIndex >= steps.length - 1;
+  }
+
+  function selectBlueprintStep(index) {
+    const { steps } = state.blueprint;
+    if (!steps.length) return;
+    const clamped = Math.max(0, Math.min(steps.length - 1, index));
+    state.blueprint.currentStepIndex = clamped;
+    saveBlueprint();
+    renderBlueprintPreview();
+    renderActiveStepBanner();
+  }
+
+  function resetBlueprint() {
+    state.blueprint = createEmptyBlueprint();
+    state.lastCheckedStepIndex = null;
+    state.lastAllCompleteAction = false;
+    setPlannerError("");
+    try {
+      window.localStorage.removeItem(BLUEPRINT_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    renderPlannerChat();
+    renderBlueprintPreview();
+    renderActiveStepBanner();
+  }
+
+  async function handlePlannerSubmit(event) {
+    event.preventDefault();
+    if (state.isPlanning) return;
+
+    const message = els.plannerInput.value.trim();
+    if (!message) {
+      setPlannerError("Describe the project you want to build first.");
+      els.plannerInput.focus();
+      return;
+    }
+
+    setPlannerError("");
+    const priorHistory = state.blueprint.chatHistory.map(({ role, text }) => ({ role, text }));
+
+    state.blueprint.chatHistory.push({ role: "user", text: message, meta: "" });
+    if (state.blueprint.chatHistory.length > MAX_CHAT_HISTORY_ITEMS) {
+      state.blueprint.chatHistory = state.blueprint.chatHistory.slice(-MAX_CHAT_HISTORY_ITEMS);
+    }
+
+    els.plannerInput.value = "";
+    state.isPlanning = true;
+    els.plannerSendBtn.disabled = true;
+    els.plannerInput.disabled = true;
+    els.plannerSendLabel.textContent = "Planning...";
+    renderPlannerChat();
+
+    try {
+      const response = await fetch(ANALYZE_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "plan",
+          message,
+          chatHistory: priorHistory,
+          availableComponents: state.components.map((comp) => comp.name),
+          projectGoal: els.goalInput.value.trim()
+        })
+      });
+
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        const errorMsg =
+          data && data.error
+            ? data.error
+            : `Planner request failed (HTTP ${response.status}). Make sure you're running via "netlify dev" or Netlify with GEMINI_API_KEY set.`;
+        throw new Error(errorMsg);
+      }
+
+      const replyText =
+        typeof data.reply === "string" && data.reply.trim()
+          ? data.reply.trim()
+          : "I created a build plan and selected your matching components.";
+
+      const goalTitle = typeof data.projectGoal === "string" ? data.projectGoal.trim() : "";
+      if (goalTitle) {
+        state.blueprint.projectGoal = goalTitle;
+        state.goal = goalTitle;
+        els.goalInput.value = goalTitle;
+      }
+
+      const detected = Array.isArray(data.detectedComponents) ? data.detectedComponents : [];
+      const syncedNames = syncComponentsFromPlan(detected);
+      if (syncedNames.length > 0) {
+        state.blueprint.detectedComponents = syncedNames;
+      }
+
+      const generatedSteps = normalizeBlueprintSteps(data.steps);
+      if (generatedSteps.length > 0) {
+        state.blueprint.steps = generatedSteps;
+        state.blueprint.currentStepIndex = 0;
+        state.blueprint.completedStepNumbers = [];
+      }
+
+      const metaParts = [];
+      if (syncedNames.length > 0) {
+        metaParts.push(`Parts synced: ${syncedNames.length}`);
+      }
+      if (generatedSteps.length > 0) {
+        metaParts.push(`Blueprint: ${generatedSteps.length} steps`);
+      }
+
+      state.blueprint.chatHistory.push({
+        role: "model",
+        text: replyText,
+        meta: metaParts.join(" · ")
+      });
+      if (state.blueprint.chatHistory.length > MAX_CHAT_HISTORY_ITEMS) {
+        state.blueprint.chatHistory = state.blueprint.chatHistory.slice(-MAX_CHAT_HISTORY_ITEMS);
+      }
+
+      saveBlueprint();
+      updateContextStrip();
+      renderBlueprintPreview();
+      renderActiveStepBanner();
+    } catch (err) {
+      console.error("Project planner error:", err);
+      // Roll back the failed user turn so retrying doesn't duplicate it
+      state.blueprint.chatHistory.pop();
+      els.plannerInput.value = message;
+      setPlannerError(err.message || "Could not generate a project plan. Please try again.");
+    } finally {
+      state.isPlanning = false;
+      els.plannerSendBtn.disabled = false;
+      els.plannerInput.disabled = false;
+      els.plannerSendLabel.textContent = "Plan Build";
+      renderPlannerChat();
+    }
   }
 
   /* ------------------------------------------------------------------------
@@ -479,7 +1060,11 @@
     els.analyzingOverlay.hidden = false;
     els.checkSetupBtn.disabled = true;
 
+    const activeStep = getCurrentBlueprintStep();
+    const activeStepIndexAtCapture = state.blueprint.currentStepIndex;
+
     const payload = {
+      action: "inspect",
       imageBase64,
       components: getSelectedComponents().map((item) => ({
         name: item.name,
@@ -487,6 +1072,15 @@
       })),
       goal: els.goalInput.value.trim() || "General breadboard circuit inspection"
     };
+
+    if (activeStep) {
+      payload.currentStep = {
+        stepNumber: activeStep.stepNumber,
+        title: activeStep.title,
+        instruction: activeStep.instruction,
+        checkHint: activeStep.checkHint
+      };
+    }
 
     try {
       const response = await fetch(ANALYZE_ENDPOINT, {
@@ -515,15 +1109,68 @@
         safety_warning: typeof data.safety_warning === "string" ? data.safety_warning.trim() : ""
       };
 
+      const stepContext = {
+        checkedStep: activeStep,
+        checkedIndex: activeStep ? activeStepIndexAtCapture : null,
+        advanced: false,
+        nextStep: null,
+        allComplete: false
+      };
+
+      if (activeStep && normalized.step_correct) {
+        if (!state.blueprint.completedStepNumbers.includes(activeStep.stepNumber)) {
+          state.blueprint.completedStepNumbers.push(activeStep.stepNumber);
+        }
+
+        const totalSteps = state.blueprint.steps.length;
+        // Advance to next incomplete step after the one just verified, or wrap to any earlier incomplete step
+        let nextIncompleteIdx = -1;
+        for (let i = activeStepIndexAtCapture + 1; i < totalSteps; i++) {
+          if (!state.blueprint.completedStepNumbers.includes(state.blueprint.steps[i].stepNumber)) {
+            nextIncompleteIdx = i;
+            break;
+          }
+        }
+        if (nextIncompleteIdx === -1) {
+          nextIncompleteIdx = state.blueprint.steps.findIndex(
+            (step) => !state.blueprint.completedStepNumbers.includes(step.stepNumber)
+          );
+        }
+
+        if (nextIncompleteIdx !== -1) {
+          state.blueprint.currentStepIndex = nextIncompleteIdx;
+          stepContext.advanced = true;
+          stepContext.nextStep = state.blueprint.steps[nextIncompleteIdx];
+        } else {
+          stepContext.advanced = true;
+          stepContext.allComplete = true;
+        }
+
+        saveBlueprint();
+        renderBlueprintPreview();
+        renderActiveStepBanner();
+      }
+
       state.lastFeedback = normalized;
-      renderFeedback(normalized, imageBase64);
+      state.lastCheckedStepIndex = stepContext.checkedIndex;
+      state.lastAllCompleteAction = Boolean(stepContext.allComplete);
+      renderFeedback(normalized, imageBase64, stepContext);
       if (normalized.step_correct) {
-        logVerifiedStep(normalized, payload.goal);
+        const logGoal = activeStep
+          ? `Step ${activeStep.stepNumber} (${activeStep.title})`
+          : payload.goal;
+        logVerifiedStep(normalized, logGoal, activeStep);
       }
       goToStep(3);
 
       if (els.autoSpeakToggle.checked) {
-        speakInstruction(normalized.next_instruction);
+        let spokenText = normalized.next_instruction;
+        if (stepContext.advanced && stepContext.nextStep) {
+          spokenText = `Step ${activeStep.stepNumber} verified! Next up, step ${stepContext.nextStep.stepNumber}: ${stepContext.nextStep.title}. ${stepContext.nextStep.instruction}`;
+        } else if (stepContext.allComplete && activeStep) {
+          spokenText = `Step ${activeStep.stepNumber} verified! All blueprint steps are now complete. ${normalized.next_instruction}`;
+        }
+        speakInstruction(spokenText);
       }
     } catch (err) {
       console.error("Setup check failed:", err);
@@ -566,17 +1213,32 @@
   /* ------------------------------------------------------------------------
      Step 3: Feedback Rendering & SpeechSynthesis Voice Output
      ------------------------------------------------------------------------ */
-  function renderFeedback(result, snapshotDataUrl) {
+  function renderFeedback(result, snapshotDataUrl, stepContext = null) {
     const isCorrect = Boolean(result.step_correct);
+    const checkedStep = stepContext && stepContext.checkedStep ? stepContext.checkedStep : null;
 
     els.statusCard.classList.remove("status-pending", "status-correct", "status-warning");
     els.statusCard.classList.add(isCorrect ? "status-correct" : "status-warning");
 
     els.statusIcon.innerHTML = isCorrect ? STATUS_ICONS.correct : STATUS_ICONS.warning;
-    els.statusKicker.textContent = isCorrect ? "Step verified" : "Action needed";
+    els.statusKicker.textContent = isCorrect
+      ? checkedStep
+        ? `Step ${checkedStep.stepNumber} verified`
+        : "Step verified"
+      : "Action needed";
     els.statusTitle.textContent = isCorrect
-      ? "Setup Looks Good"
+      ? stepContext && stepContext.allComplete
+        ? "All Steps Verified!"
+        : "Setup Looks Good"
       : "Adjustment or Closer View Needed";
+
+    if (checkedStep) {
+      els.feedbackStepBanner.hidden = false;
+      els.feedbackStepLabel.textContent = `Checked Step ${checkedStep.stepNumber} of ${state.blueprint.steps.length}`;
+      els.feedbackStepName.textContent = checkedStep.title;
+    } else {
+      els.feedbackStepBanner.hidden = true;
+    }
 
     if (result.safety_warning) {
       els.safetyWarningText.textContent = result.safety_warning;
@@ -594,6 +1256,31 @@
 
     els.nextInstructionText.textContent = result.next_instruction;
     els.speakBtn.disabled = !result.next_instruction;
+
+    if (stepContext && stepContext.advanced && stepContext.nextStep) {
+      els.nextStepPreviewBox.hidden = false;
+      els.nextStepBadge.textContent = `Up Next · Step ${stepContext.nextStep.stepNumber}`;
+      els.nextStepTitle.textContent = stepContext.nextStep.title;
+      els.nextStepInstruction.textContent = stepContext.nextStep.instruction;
+      els.recheckPrevStepBtn.hidden = false;
+      els.recheckPrevStepBtn.textContent = `Re-check Step ${checkedStep.stepNumber}`;
+      els.scanAgainBtn.textContent = `Proceed to Step ${stepContext.nextStep.stepNumber} →`;
+    } else if (stepContext && stepContext.allComplete) {
+      els.nextStepPreviewBox.hidden = false;
+      els.nextStepBadge.textContent = "Blueprint Complete";
+      els.nextStepTitle.textContent = `All ${state.blueprint.steps.length} steps verified`;
+      els.nextStepInstruction.textContent =
+        "Review your completed checklist and double-check power polarity before turning the circuit on.";
+      els.recheckPrevStepBtn.hidden = false;
+      els.recheckPrevStepBtn.textContent = `Re-check Step ${checkedStep.stepNumber}`;
+      els.scanAgainBtn.textContent = "Back to Plan";
+    } else {
+      els.nextStepPreviewBox.hidden = true;
+      els.recheckPrevStepBtn.hidden = true;
+      els.scanAgainBtn.textContent = checkedStep
+        ? `Re-check Step ${checkedStep.stepNumber}`
+        : "Check Again";
+    }
 
     if (snapshotDataUrl) {
       els.feedbackSnapshotImg.src = snapshotDataUrl;
@@ -680,7 +1367,16 @@
     }
   }
 
-  function formatHistorySummary(result, goalText) {
+  function formatHistorySummary(result, goalText, activeStep = null) {
+    if (activeStep && activeStep.title) {
+      const prefix = `Step ${activeStep.stepNumber}: ${activeStep.title}`;
+      const detail =
+        result.next_instruction && result.next_instruction.trim()
+          ? result.next_instruction.trim().replace(/\s+/g, " ")
+          : "";
+      const combined = detail ? `${prefix} — ${detail}` : prefix;
+      return combined.length > 140 ? `${combined.slice(0, 137)}…` : combined;
+    }
     const raw =
       result.next_instruction && result.next_instruction.trim()
         ? result.next_instruction.trim()
@@ -689,7 +1385,7 @@
     return clean.length > 140 ? `${clean.slice(0, 137)}…` : clean;
   }
 
-  function logVerifiedStep(result, goalText) {
+  function logVerifiedStep(result, goalText, activeStep = null) {
     const now = new Date();
     const timestamp = now.toLocaleString([], {
       month: "short",
@@ -702,7 +1398,7 @@
     const entry = {
       id: `step-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       timestamp,
-      summary: formatHistorySummary(result, goalText),
+      summary: formatHistorySummary(result, goalText, activeStep),
       checked: true
     };
 
@@ -802,6 +1498,25 @@
       btn.addEventListener("click", () => goToStep(btn.dataset.stepTarget));
     });
 
+    // AI Project Planner controls
+    els.plannerForm.addEventListener("submit", handlePlannerSubmit);
+    els.plannerPromptChips.forEach((chip) => {
+      chip.addEventListener("click", () => {
+        els.plannerInput.value = chip.dataset.prompt || "";
+        els.plannerInput.focus();
+      });
+    });
+    els.resetPlanBtn.addEventListener("click", resetBlueprint);
+    els.blueprintStartBtn.addEventListener("click", () => goToStep(2));
+
+    // Active blueprint step navigation inside Camera Workbench
+    els.prevBlueprintStepBtn.addEventListener("click", () => {
+      selectBlueprintStep(state.blueprint.currentStepIndex - 1);
+    });
+    els.nextBlueprintStepBtn.addEventListener("click", () => {
+      selectBlueprintStep(state.blueprint.currentStepIndex + 1);
+    });
+
     // Quick example project goals
     els.quickGoalButtons.forEach((chip) => {
       chip.addEventListener("click", () => {
@@ -839,9 +1554,21 @@
       }
     });
     els.stopSpeakBtn.addEventListener("click", stopSpeaking);
+    els.recheckPrevStepBtn.addEventListener("click", () => {
+      stopSpeaking();
+      if (state.lastCheckedStepIndex !== null) {
+        selectBlueprintStep(state.lastCheckedStepIndex);
+      }
+      goToStep(2);
+    });
     els.scanAgainBtn.addEventListener("click", () => {
       stopSpeaking();
-      goToStep(2);
+      if (state.lastAllCompleteAction) {
+        state.lastAllCompleteAction = false;
+        goToStep(1);
+      } else {
+        goToStep(2);
+      }
     });
     els.clearHistoryBtn.addEventListener("click", clearStepHistory);
 
@@ -853,7 +1580,19 @@
   }
 
   state.stepHistory = loadStepHistory();
-  renderComponents();
+  state.blueprint = loadBlueprint();
+  if (state.blueprint.projectGoal) {
+    state.goal = state.blueprint.projectGoal;
+    els.goalInput.value = state.blueprint.projectGoal;
+  }
+  if (state.blueprint.detectedComponents.length > 0) {
+    syncComponentsFromPlan(state.blueprint.detectedComponents);
+  } else {
+    renderComponents();
+  }
+  renderPlannerChat();
+  renderBlueprintPreview();
+  renderActiveStepBanner();
   renderStepHistory();
   bindEvents();
 })();

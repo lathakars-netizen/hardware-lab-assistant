@@ -56,6 +56,76 @@
           </div>
         </div>
 
+        <!-- AI Project Planner Chat Panel -->
+        <section class="card planner-card" aria-labelledby="planner-heading">
+          <div class="planner-header">
+            <div class="planner-title-group">
+              <div class="planner-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z" />
+                </svg>
+              </div>
+              <div>
+                <h3 id="planner-heading" class="planner-title">AI Project Planner</h3>
+                <p class="planner-subtitle">Describe your build to auto-fill parts, goal, and a step-by-step wiring blueprint.</p>
+              </div>
+            </div>
+            <button type="button" id="reset-plan-btn" class="btn btn-ghost btn-sm" hidden>
+              Reset Plan
+            </button>
+          </div>
+
+          <div id="planner-chat-thread" class="planner-thread" role="log" aria-live="polite" aria-label="AI Project Planner conversation">
+            <!-- Populated by app.js -->
+          </div>
+
+          <div class="planner-prompts" aria-label="Starter project prompts">
+            <button type="button" class="chip-btn planner-chip" data-prompt="I want to build a distance alarm with ESP32, HC-SR04 ultrasonic sensor, and a buzzer">ESP32 Distance Alarm</button>
+            <button type="button" class="chip-btn planner-chip" data-prompt="Build an Arduino Uno LED blink circuit with a 220Ω resistor on pin 13">Arduino LED Blink</button>
+            <button type="button" class="chip-btn planner-chip" data-prompt="Build a DHT11 temperature and humidity monitor using ESP32">ESP32 DHT11 Monitor</button>
+            <button type="button" class="chip-btn planner-chip" data-prompt="Build a servo motor sweep controller with Arduino Uno">Servo Sweep</button>
+          </div>
+
+          <form id="planner-form" class="planner-form" novalidate>
+            <label for="planner-input" class="sr-only">Describe your hardware project</label>
+            <input
+              type="text"
+              id="planner-input"
+              class="text-input planner-input"
+              placeholder="e.g., I want to build a distance alarm with ESP32 and ultrasonic sensor..."
+              maxlength="400"
+              autocomplete="off"
+            />
+            <button type="submit" id="planner-send-btn" class="btn btn-primary planner-send-btn">
+              <span id="planner-send-label">Plan Build</span>
+              <span aria-hidden="true">↗</span>
+            </button>
+          </form>
+          <p id="planner-error" class="inline-alert error-alert" role="alert" hidden></p>
+        </section>
+
+        <!-- Step-by-Step Blueprint Preview (shown after AI generates a plan) -->
+        <section id="blueprint-preview-card" class="card blueprint-card" aria-labelledby="blueprint-heading" hidden>
+          <div class="blueprint-header">
+            <div>
+              <p class="eyebrow blueprint-eyebrow">Step-by-Step Blueprint</p>
+              <h3 id="blueprint-heading" class="blueprint-title">Build Plan</h3>
+            </div>
+            <div class="blueprint-header-meta">
+              <span id="blueprint-progress-badge" class="history-count" aria-live="polite">0/0 verified</span>
+              <button type="button" id="blueprint-start-btn" class="btn btn-secondary btn-sm">
+                Inspect Step 1 →
+              </button>
+            </div>
+          </div>
+          <ol id="blueprint-step-list" class="blueprint-list" aria-label="Generated build steps">
+            <!-- Populated by app.js -->
+          </ol>
+          <p class="form-hint blueprint-hint">
+            Tip: Tap any step to make it active before opening the camera. Steps advance automatically once verified.
+          </p>
+        </section>
+
         <!-- Project Goal Input -->
         <div class="card goal-card">
           <label for="project-goal" class="field-label">Project Goal</label>
@@ -138,6 +208,22 @@
             <span class="context-label">Parts</span>
             <span id="context-parts-text" class="context-value">None selected</span>
           </div>
+        </div>
+
+        <!-- Active Blueprint Step Banner (shown when a plan exists) -->
+        <div id="active-step-banner" class="card active-step-banner" aria-live="polite" hidden>
+          <div class="active-step-top">
+            <div class="active-step-meta">
+              <span id="active-step-pill" class="active-step-pill">Step 1 of 1</span>
+              <h3 id="active-step-title" class="active-step-title">Mount board</h3>
+            </div>
+            <div class="active-step-nav">
+              <button type="button" id="prev-blueprint-step-btn" class="btn btn-ghost btn-sm" aria-label="Previous blueprint step">← Prev</button>
+              <button type="button" id="next-blueprint-step-btn" class="btn btn-ghost btn-sm" aria-label="Next blueprint step">Next →</button>
+            </div>
+          </div>
+          <p id="active-step-instruction" class="active-step-instruction"></p>
+          <p id="active-step-hint" class="active-step-hint"></p>
         </div>
 
         <!-- Camera Viewport Card -->
@@ -258,6 +344,12 @@
               </div>
             </div>
 
+            <!-- Active Blueprint Step Result Banner (shown when checking a blueprint step) -->
+            <div id="feedback-step-banner" class="feedback-step-banner" hidden>
+              <span id="feedback-step-label" class="feedback-step-badge">Step 1</span>
+              <span id="feedback-step-name" class="feedback-step-name"></span>
+            </div>
+
             <!-- Safety Warning Banner (shown prominently when present) -->
             <div id="safety-warning-box" class="safety-banner" role="alert" hidden>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -287,6 +379,15 @@
               </p>
             </div>
 
+            <!-- Up Next Blueprint Step Preview (shown when step passes) -->
+            <div id="next-step-preview-box" class="next-step-box" hidden>
+              <div class="next-step-box-head">
+                <span id="next-step-badge" class="feedback-label">Up Next</span>
+                <span id="next-step-title" class="next-step-title"></span>
+              </div>
+              <p id="next-step-instruction" class="next-step-instruction"></p>
+            </div>
+
             <!-- Voice & Retake Actions -->
             <div class="feedback-actions">
               <button type="button" id="speak-btn" class="btn btn-secondary" disabled>
@@ -299,6 +400,9 @@
               </button>
               <button type="button" id="stop-speak-btn" class="btn btn-ghost" hidden>
                 Stop Voice
+              </button>
+              <button type="button" id="recheck-prev-step-btn" class="btn btn-ghost" hidden>
+                Re-check Step
               </button>
               <button type="button" id="scan-again-btn" class="btn btn-primary">
                 Check Again
