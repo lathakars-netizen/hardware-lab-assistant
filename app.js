@@ -18,6 +18,9 @@
   const BLUEPRINT_STORAGE_KEY = "hardware-lab-assistant:blueprint";
   const MAX_HISTORY_ITEMS = 50;
   const MAX_CHAT_HISTORY_ITEMS = 24;
+  const HANDSFREE_RING_CIRCUMFERENCE = 56.55; // 2 * Math.PI * 9
+  const HANDSFREE_PLAY_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>`;
+  const HANDSFREE_STOP_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`;
 
   /* ------------------------------------------------------------------------
      Inline SVG icons for component cards (zero external dependencies)
@@ -72,7 +75,17 @@
     lastCheckedStepIndex: null,
     lastAllCompleteAction: false,
     stepHistory: [],
-    blueprint: createEmptyBlueprint()
+    blueprint: createEmptyBlueprint(),
+    handsFree: {
+      active: false,
+      intervalSeconds: 6,
+      secondsRemaining: 6,
+      tickTimerId: null,
+      inFlight: false,
+      lastSpokenKey: "",
+      lastSpokenStepKey: "",
+      completedState: false
+    }
   };
 
   function createEmptyBlueprint() {
@@ -134,8 +147,26 @@
     prevBlueprintStepBtn: document.getElementById("prev-blueprint-step-btn"),
     nextBlueprintStepBtn: document.getElementById("next-blueprint-step-btn"),
     video: document.getElementById("camera-video"),
+    viewportWrapper: document.getElementById("viewport-wrapper"),
     snapshotPreview: document.getElementById("snapshot-preview"),
     canvas: document.getElementById("capture-canvas"),
+    handsfreeLivePill: document.getElementById("handsfree-live-pill"),
+    handsfreeLivePillText: document.getElementById("handsfree-live-pill-text"),
+    liveCoachBar: document.getElementById("live-coach-bar"),
+    liveCoachIcon: document.getElementById("live-coach-icon"),
+    liveCoachKicker: document.getElementById("live-coach-kicker"),
+    liveCoachTime: document.getElementById("live-coach-time"),
+    liveCoachDismissBtn: document.getElementById("live-coach-dismiss-btn"),
+    liveCoachSafety: document.getElementById("live-coach-safety"),
+    liveCoachInstruction: document.getElementById("live-coach-instruction"),
+    liveCoachIssue: document.getElementById("live-coach-issue"),
+    handsfreeBar: document.getElementById("handsfree-bar"),
+    handsfreeToggleBtn: document.getElementById("handsfree-toggle-btn"),
+    handsfreeToggleLabel: document.getElementById("handsfree-toggle-label"),
+    handsfreeIntervalSelect: document.getElementById("handsfree-interval-select"),
+    handsfreeVoiceToggle: document.getElementById("handsfree-voice-toggle"),
+    handsfreeStatusText: document.getElementById("handsfree-status-text"),
+    handsfreeRingProgress: document.getElementById("handsfree-ring-progress"),
     cameraStateOverlay: document.getElementById("camera-state-overlay"),
     cameraStateTitle: document.getElementById("camera-state-title"),
     cameraStateMessage: document.getElementById("camera-state-message"),
@@ -187,6 +218,10 @@
   function goToStep(stepNumber) {
     const target = Number(stepNumber);
     if (![1, 2, 3].includes(target)) return;
+
+    if (target !== 2 && state.handsFree.active) {
+      stopHandsFree("Paused");
+    }
 
     state.currentStep = target;
 
@@ -620,15 +655,23 @@
     if (!steps.length) return;
     const clamped = Math.max(0, Math.min(steps.length - 1, index));
     state.blueprint.currentStepIndex = clamped;
+    state.handsFree.completedState = false;
+    state.handsFree.lastSpokenKey = "";
+    state.handsFree.lastSpokenStepKey = "";
     saveBlueprint();
     renderBlueprintPreview();
     renderActiveStepBanner();
+    updateHandsFreeUi();
   }
 
   function resetBlueprint() {
     state.blueprint = createEmptyBlueprint();
     state.lastCheckedStepIndex = null;
     state.lastAllCompleteAction = false;
+    state.handsFree.completedState = false;
+    state.handsFree.lastSpokenKey = "";
+    state.handsFree.lastSpokenStepKey = "";
+    els.liveCoachBar.hidden = true;
     setPlannerError("");
     try {
       window.localStorage.removeItem(BLUEPRINT_STORAGE_KEY);
@@ -638,6 +681,7 @@
     renderPlannerChat();
     renderBlueprintPreview();
     renderActiveStepBanner();
+    updateHandsFreeUi("Paused");
   }
 
   async function handlePlannerSubmit(event) {
@@ -959,6 +1003,7 @@
       els.cameraStateOverlay.hidden = true;
       els.toggleCameraBtn.textContent = "Stop Camera";
       els.checkSetupBtn.disabled = false;
+      els.handsfreeToggleBtn.disabled = false;
     } catch (err) {
       console.error("Camera access error:", err);
       let friendlyMsg = "Could not start the camera. Check permissions or upload a photo instead.";
@@ -973,10 +1018,14 @@
       showCameraOverlay("Camera offline", friendlyMsg, "Try Again");
       els.toggleCameraBtn.textContent = "Start Camera";
       els.checkSetupBtn.disabled = true;
+      els.handsfreeToggleBtn.disabled = true;
     }
   }
 
   function stopCamera(silent = false) {
+    if (state.handsFree.active) {
+      stopHandsFree("Paused");
+    }
     if (state.stream) {
       state.stream.getTracks().forEach((track) => track.stop());
       state.stream = null;
@@ -984,6 +1033,7 @@
     els.video.srcObject = null;
     els.toggleCameraBtn.textContent = "Start Camera";
     els.checkSetupBtn.disabled = true;
+    els.handsfreeToggleBtn.disabled = true;
 
     if (!silent) {
       showCameraOverlay(
@@ -991,6 +1041,279 @@
         "Tap Start Camera to resume live inspection or upload a snapshot.",
         "Start Camera"
       );
+    }
+  }
+
+  /* ------------------------------------------------------------------------
+     Phase 2: Hands-Free Tripod Mode (continuous live auto-inspection loop)
+     ------------------------------------------------------------------------ */
+  let audioCtx = null;
+
+  function playChimeNotes(notes) {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!audioCtx) {
+        audioCtx = new AudioCtx();
+      }
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+
+      const now = audioCtx.currentTime;
+      notes.forEach(({ freq, start, duration, gain }) => {
+        const osc = audioCtx.createOscillator();
+        const amp = audioCtx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, now + start);
+        amp.gain.setValueAtTime(0.0001, now + start);
+        amp.gain.exponentialRampToValueAtTime(gain, now + start + 0.02);
+        amp.gain.exponentialRampToValueAtTime(0.0001, now + start + duration);
+        osc.connect(amp);
+        amp.connect(audioCtx.destination);
+        osc.start(now + start);
+        osc.stop(now + start + duration + 0.02);
+      });
+    } catch {
+      // Ignore Web Audio errors when autoplay/audio context is blocked
+    }
+  }
+
+  function playSuccessChime() {
+    playChimeNotes([
+      { freq: 523.25, start: 0, duration: 0.14, gain: 0.09 },
+      { freq: 659.25, start: 0.12, duration: 0.22, gain: 0.09 }
+    ]);
+  }
+
+  function playCompleteChime() {
+    playChimeNotes([
+      { freq: 523.25, start: 0, duration: 0.16, gain: 0.09 },
+      { freq: 659.25, start: 0.13, duration: 0.16, gain: 0.09 },
+      { freq: 783.99, start: 0.26, duration: 0.34, gain: 0.11 }
+    ]);
+  }
+
+  function normalizeSpeechKey(text) {
+    return String(text || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+  }
+
+  function setHandsFreeRingProgress(fraction) {
+    const clamped = Math.max(0, Math.min(1, fraction));
+    const offset = HANDSFREE_RING_CIRCUMFERENCE * (1 - clamped);
+    els.handsfreeRingProgress.style.strokeDashoffset = offset.toFixed(2);
+  }
+
+  function updateHandsFreeUi(statusLabel) {
+    const hf = state.handsFree;
+    const isChecking = hf.active && (hf.inFlight || state.isAnalyzing);
+    const activeStep = getCurrentBlueprintStep();
+
+    els.handsfreeBar.classList.toggle("is-running", hf.active);
+    els.handsfreeBar.classList.toggle("is-complete", hf.completedState && !hf.active);
+
+    els.viewportWrapper.classList.toggle("handsfree-active", hf.active && !isChecking);
+    els.viewportWrapper.classList.toggle("handsfree-checking", isChecking);
+    els.viewportWrapper.classList.toggle("handsfree-complete", hf.completedState && !hf.active);
+
+    els.handsfreeToggleBtn.classList.toggle("is-running", hf.active);
+    els.handsfreeToggleBtn.innerHTML = "";
+    els.handsfreeToggleBtn.insertAdjacentHTML("beforeend", hf.active ? HANDSFREE_STOP_ICON : HANDSFREE_PLAY_ICON);
+    const labelSpan = document.createElement("span");
+    labelSpan.id = "handsfree-toggle-label";
+    labelSpan.textContent = hf.active ? "Stop Hands-Free" : "Start Hands-Free";
+    els.handsfreeToggleBtn.appendChild(labelSpan);
+    els.handsfreeToggleBtn.disabled = !state.stream && !hf.active;
+
+    if (hf.active) {
+      els.handsfreeLivePill.hidden = false;
+      els.handsfreeLivePill.classList.toggle("checking", isChecking);
+      els.handsfreeLivePill.classList.remove("complete");
+      els.handsfreeLivePillText.textContent = isChecking
+        ? activeStep
+          ? `CHECKING STEP ${activeStep.stepNumber}`
+          : "CHECKING SETUP"
+        : `TRIPOD LIVE · ${hf.secondsRemaining}s`;
+    } else if (hf.completedState) {
+      els.handsfreeLivePill.hidden = false;
+      els.handsfreeLivePill.classList.remove("checking");
+      els.handsfreeLivePill.classList.add("complete");
+      els.handsfreeLivePillText.textContent = "BUILD COMPLETE";
+    } else {
+      els.handsfreeLivePill.hidden = true;
+      els.handsfreeLivePill.classList.remove("checking", "complete");
+    }
+
+    if (typeof statusLabel === "string") {
+      els.handsfreeStatusText.textContent = statusLabel;
+    } else if (isChecking) {
+      els.handsfreeStatusText.textContent = activeStep
+        ? `Checking Step ${activeStep.stepNumber}...`
+        : "Checking setup...";
+    } else if (hf.active) {
+      els.handsfreeStatusText.textContent = `Scanning in ${hf.secondsRemaining}s...`;
+    } else if (hf.completedState) {
+      els.handsfreeStatusText.textContent = "All steps verified!";
+    } else {
+      els.handsfreeStatusText.textContent = "Paused";
+    }
+
+    if (hf.completedState && !hf.active) {
+      setHandsFreeRingProgress(1);
+    } else if (isChecking) {
+      setHandsFreeRingProgress(1);
+    } else if (hf.active) {
+      const elapsed = hf.intervalSeconds - hf.secondsRemaining;
+      setHandsFreeRingProgress(elapsed / Math.max(1, hf.intervalSeconds));
+    } else {
+      setHandsFreeRingProgress(0);
+    }
+  }
+
+  function renderLiveCoachBar({ variant, kicker, instruction, issue = "", safetyWarning = "" }) {
+    els.liveCoachBar.hidden = false;
+    els.liveCoachBar.classList.remove("coach-correct", "coach-warning", "coach-complete", "coach-error");
+    els.liveCoachBar.classList.add(`coach-${variant}`);
+
+    els.liveCoachIcon.innerHTML =
+      variant === "correct" || variant === "complete"
+        ? STATUS_ICONS.correct
+        : STATUS_ICONS.warning;
+
+    els.liveCoachKicker.textContent = kicker;
+    els.liveCoachTime.textContent = new Date().toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit"
+    });
+
+    if (safetyWarning) {
+      els.liveCoachSafety.textContent = `Safety warning: ${safetyWarning}`;
+      els.liveCoachSafety.hidden = false;
+    } else {
+      els.liveCoachSafety.hidden = true;
+      els.liveCoachSafety.textContent = "";
+    }
+
+    els.liveCoachInstruction.textContent = instruction;
+
+    if (issue) {
+      els.liveCoachIssue.textContent = issue;
+      els.liveCoachIssue.hidden = false;
+    } else {
+      els.liveCoachIssue.hidden = true;
+      els.liveCoachIssue.textContent = "";
+    }
+  }
+
+  function stopHandsFree(statusLabel = "Paused", markComplete = false) {
+    if (state.handsFree.tickTimerId !== null) {
+      window.clearInterval(state.handsFree.tickTimerId);
+      state.handsFree.tickTimerId = null;
+    }
+    state.handsFree.active = false;
+    state.handsFree.completedState = Boolean(markComplete);
+    state.handsFree.secondsRemaining = state.handsFree.intervalSeconds;
+    updateHandsFreeUi(statusLabel);
+  }
+
+  function startHandsFree() {
+    setCameraError("");
+
+    if (!state.stream) {
+      setCameraError("Start the camera first to enable Hands-Free Tripod Mode.");
+      return;
+    }
+
+    if (isBlueprintComplete()) {
+      state.handsFree.completedState = true;
+      renderLiveCoachBar({
+        variant: "complete",
+        kicker: "Build Complete!",
+        instruction: `All ${state.blueprint.steps.length} blueprint steps are already verified. Select a step to re-check or reset your plan.`
+      });
+      updateHandsFreeUi("All steps verified!");
+      return;
+    }
+
+    if (state.handsFree.tickTimerId !== null) {
+      window.clearInterval(state.handsFree.tickTimerId);
+    }
+
+    state.handsFree.active = true;
+    state.handsFree.completedState = false;
+    state.handsFree.lastSpokenKey = "";
+    state.handsFree.lastSpokenStepKey = "";
+    state.handsFree.secondsRemaining = state.handsFree.intervalSeconds;
+
+    state.handsFree.tickTimerId = window.setInterval(tickHandsFree, 1000);
+    updateHandsFreeUi();
+    // Kick off the first inspection immediately so feedback feels responsive
+    runHandsFreeScan();
+  }
+
+  function toggleHandsFree() {
+    if (state.handsFree.active) {
+      stopHandsFree("Paused");
+    } else {
+      startHandsFree();
+    }
+  }
+
+  function tickHandsFree() {
+    const hf = state.handsFree;
+    if (!hf.active) {
+      stopHandsFree("Paused");
+      return;
+    }
+
+    if (!state.stream || state.currentStep !== 2) {
+      stopHandsFree("Paused");
+      return;
+    }
+
+    // Strict overlap protection: wait cleanly while an inspection is still running
+    if (state.isAnalyzing || hf.inFlight) {
+      updateHandsFreeUi();
+      return;
+    }
+
+    hf.secondsRemaining = Math.max(0, hf.secondsRemaining - 1);
+    if (hf.secondsRemaining <= 0) {
+      runHandsFreeScan();
+    } else {
+      updateHandsFreeUi();
+    }
+  }
+
+  async function runHandsFreeScan() {
+    const hf = state.handsFree;
+    if (!hf.active || !state.stream || state.isAnalyzing || hf.inFlight) {
+      return;
+    }
+
+    hf.inFlight = true;
+    updateHandsFreeUi();
+
+    try {
+      const snapshot = captureVideoSnapshot();
+      await analyzeSnapshot(snapshot, { handsFree: true });
+    } catch (err) {
+      console.warn("Hands-free capture error:", err);
+      renderLiveCoachBar({
+        variant: "error",
+        kicker: "Scan paused momentarily",
+        instruction: err.message || "Could not capture camera frame. Will retry on next cycle."
+      });
+    } finally {
+      hf.inFlight = false;
+      if (hf.active) {
+        hf.secondsRemaining = hf.intervalSeconds;
+        updateHandsFreeUi();
+      }
     }
   }
 
@@ -1046,19 +1369,26 @@
     });
   }
 
-  async function analyzeSnapshot(imageBase64) {
+  async function analyzeSnapshot(imageBase64, options = {}) {
+    const handsFree = Boolean(options && options.handsFree);
     if (state.isAnalyzing) return;
 
     state.isAnalyzing = true;
     state.lastSnapshotDataUrl = imageBase64;
     setCameraError("");
 
-    // Show frozen snapshot while waiting for backend proxy
-    els.snapshotPreview.src = imageBase64;
-    els.snapshotPreview.hidden = false;
-    els.cameraStateOverlay.hidden = true;
-    els.analyzingOverlay.hidden = false;
-    els.checkSetupBtn.disabled = true;
+    if (handsFree) {
+      // Keep the live video visible during tripod auto-inspection
+      els.cameraStateOverlay.hidden = true;
+      updateHandsFreeUi();
+    } else {
+      // Show frozen snapshot while waiting for manual check
+      els.snapshotPreview.src = imageBase64;
+      els.snapshotPreview.hidden = false;
+      els.cameraStateOverlay.hidden = true;
+      els.analyzingOverlay.hidden = false;
+      els.checkSetupBtn.disabled = true;
+    }
 
     const activeStep = getCurrentBlueprintStep();
     const activeStepIndexAtCapture = state.blueprint.currentStepIndex;
@@ -1161,25 +1491,111 @@
           : payload.goal;
         logVerifiedStep(normalized, logGoal, activeStep);
       }
-      goToStep(3);
 
-      if (els.autoSpeakToggle.checked) {
-        let spokenText = normalized.next_instruction;
-        if (stepContext.advanced && stepContext.nextStep) {
-          spokenText = `Step ${activeStep.stepNumber} verified! Next up, step ${stepContext.nextStep.stepNumber}: ${stepContext.nextStep.title}. ${stepContext.nextStep.instruction}`;
-        } else if (stepContext.allComplete && activeStep) {
-          spokenText = `Step ${activeStep.stepNumber} verified! All blueprint steps are now complete. ${normalized.next_instruction}`;
+      if (handsFree) {
+        const stepKey = activeStep ? `step-${activeStep.stepNumber}` : "general";
+        const autoSpeakOn = els.autoSpeakToggle.checked;
+
+        if (stepContext.allComplete && activeStep) {
+          playCompleteChime();
+          renderLiveCoachBar({
+            variant: "complete",
+            kicker: "Build Complete!",
+            instruction: `All ${state.blueprint.steps.length} steps verified! Double-check polarity and power before turning on.`,
+            safetyWarning: normalized.safety_warning
+          });
+          if (autoSpeakOn) {
+            speakInstruction(
+              `Build complete! Step ${activeStep.stepNumber} verified and all ${state.blueprint.steps.length} steps are done. Double-check polarity before powering on.`
+            );
+          }
+          stopHandsFree("All steps verified!", true);
+        } else if (normalized.step_correct) {
+          playSuccessChime();
+          const verifiedLabel = activeStep
+            ? `Step ${activeStep.stepNumber} Verified!`
+            : "Setup Verified!";
+          const nextCoachText = stepContext.nextStep
+            ? `Next: Step ${stepContext.nextStep.stepNumber} — ${stepContext.nextStep.title}. ${stepContext.nextStep.instruction}`
+            : normalized.next_instruction;
+          renderLiveCoachBar({
+            variant: "correct",
+            kicker: verifiedLabel,
+            instruction: nextCoachText,
+            safetyWarning: normalized.safety_warning
+          });
+          state.handsFree.lastSpokenKey = "";
+          state.handsFree.lastSpokenStepKey = stepContext.nextStep
+            ? `step-${stepContext.nextStep.stepNumber}`
+            : stepKey;
+          if (autoSpeakOn) {
+            const spoken = stepContext.nextStep
+              ? `Step ${activeStep.stepNumber} verified! Next step: ${stepContext.nextStep.title}. ${stepContext.nextStep.instruction}`
+              : `Step verified! ${normalized.next_instruction}`;
+            speakInstruction(spoken);
+          }
+        } else {
+          const coachKicker = activeStep
+            ? `Step ${activeStep.stepNumber} · Adjust`
+            : "Adjust Setup";
+          renderLiveCoachBar({
+            variant: "warning",
+            kicker: coachKicker,
+            instruction: normalized.next_instruction,
+            issue: normalized.detected_issue,
+            safetyWarning: normalized.safety_warning
+          });
+
+          if (autoSpeakOn) {
+            const speechCandidate = normalized.safety_warning
+              ? `Safety warning: ${normalized.safety_warning}. ${normalized.next_instruction}`
+              : normalized.next_instruction;
+            const spokenKey = normalizeSpeechKey(speechCandidate);
+            const isDuplicate =
+              spokenKey === state.handsFree.lastSpokenKey &&
+              stepKey === state.handsFree.lastSpokenStepKey;
+
+            if (!isDuplicate && spokenKey) {
+              state.handsFree.lastSpokenKey = spokenKey;
+              state.handsFree.lastSpokenStepKey = stepKey;
+              speakInstruction(speechCandidate);
+            }
+          }
         }
-        speakInstruction(spokenText);
+      } else {
+        goToStep(3);
+
+        if (els.autoSpeakToggle.checked) {
+          let spokenText = normalized.next_instruction;
+          if (stepContext.advanced && stepContext.nextStep) {
+            spokenText = `Step ${activeStep.stepNumber} verified! Next up, step ${stepContext.nextStep.stepNumber}: ${stepContext.nextStep.title}. ${stepContext.nextStep.instruction}`;
+          } else if (stepContext.allComplete && activeStep) {
+            spokenText = `Step ${activeStep.stepNumber} verified! All blueprint steps are now complete. ${normalized.next_instruction}`;
+          }
+          speakInstruction(spokenText);
+        }
       }
     } catch (err) {
       console.error("Setup check failed:", err);
-      setCameraError(err.message || "Could not analyze snapshot. Please try again.");
+      const errMsg = err.message || "Could not analyze snapshot. Please try again.";
+      if (handsFree) {
+        renderLiveCoachBar({
+          variant: "error",
+          kicker: "Retrying next cycle",
+          instruction: errMsg
+        });
+      } else {
+        setCameraError(errMsg);
+      }
     } finally {
       state.isAnalyzing = false;
-      els.analyzingOverlay.hidden = true;
-      els.snapshotPreview.hidden = true;
-      els.checkSetupBtn.disabled = !state.stream;
+      if (!handsFree) {
+        els.analyzingOverlay.hidden = true;
+        els.snapshotPreview.hidden = true;
+        els.checkSetupBtn.disabled = !state.stream;
+      } else {
+        updateHandsFreeUi();
+      }
     }
   }
 
@@ -1189,9 +1605,14 @@
       return;
     }
 
+    if (state.handsFree.active) {
+      runHandsFreeScan();
+      return;
+    }
+
     try {
       const snapshot = captureVideoSnapshot();
-      await analyzeSnapshot(snapshot);
+      await analyzeSnapshot(snapshot, { handsFree: false });
     } catch (err) {
       setCameraError(err.message);
     }
@@ -1534,6 +1955,35 @@
     els.clearCartBtn.addEventListener("click", clearCart);
     els.toCameraBtn.addEventListener("click", () => goToStep(2));
 
+    // Hands-Free Tripod Mode controls
+    els.handsfreeToggleBtn.addEventListener("click", toggleHandsFree);
+    els.handsfreeIntervalSelect.addEventListener("change", () => {
+      const val = Number(els.handsfreeIntervalSelect.value);
+      const nextInterval = [4, 6, 8].includes(val) ? val : 6;
+      state.handsFree.intervalSeconds = nextInterval;
+      if (state.handsFree.active && !state.handsFree.inFlight) {
+        state.handsFree.secondsRemaining = Math.min(state.handsFree.secondsRemaining, nextInterval);
+      } else {
+        state.handsFree.secondsRemaining = nextInterval;
+      }
+      updateHandsFreeUi();
+    });
+    els.handsfreeVoiceToggle.addEventListener("change", () => {
+      els.autoSpeakToggle.checked = els.handsfreeVoiceToggle.checked;
+      if (!els.autoSpeakToggle.checked) {
+        stopSpeaking();
+      }
+    });
+    els.autoSpeakToggle.addEventListener("change", () => {
+      els.handsfreeVoiceToggle.checked = els.autoSpeakToggle.checked;
+      if (!els.autoSpeakToggle.checked) {
+        stopSpeaking();
+      }
+    });
+    els.liveCoachDismissBtn.addEventListener("click", () => {
+      els.liveCoachBar.hidden = true;
+    });
+
     // Camera controls
     els.retryCameraBtn.addEventListener("click", startCamera);
     els.toggleCameraBtn.addEventListener("click", () => {
@@ -1572,8 +2022,9 @@
     });
     els.clearHistoryBtn.addEventListener("click", clearStepHistory);
 
-    // Cleanly stop media stream & speech when leaving page
+    // Cleanly stop media stream, hands-free loop, & speech when leaving page
     window.addEventListener("beforeunload", () => {
+      stopHandsFree("Paused");
       stopSpeaking();
       stopCamera(true);
     });
@@ -1594,5 +2045,6 @@
   renderBlueprintPreview();
   renderActiveStepBanner();
   renderStepHistory();
+  updateHandsFreeUi("Paused");
   bindEvents();
 })();

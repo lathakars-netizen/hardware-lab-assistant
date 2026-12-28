@@ -261,6 +261,12 @@
               <span><strong>Top-down tip:</strong> Hold camera flat above the breadboard, use bright even light, and spread overlapping wires apart.</span>
             </div>
 
+            <!-- Live Hands-Free Indicator Pill (shown only during Tripod Mode) -->
+            <div id="handsfree-live-pill" class="handsfree-live-pill" aria-live="polite" hidden>
+              <span class="live-dot" aria-hidden="true"></span>
+              <span id="handsfree-live-pill-text">TRIPOD LIVE</span>
+            </div>
+
             <!-- Camera Placeholder / Error Overlay -->
             <div class="camera-state-overlay" id="camera-state-overlay">
               <div class="camera-state-box">
@@ -290,6 +296,55 @@
 
           <!-- Hidden canvas used to capture JPEG base64 snapshot -->
           <canvas id="capture-canvas" hidden></canvas>
+
+          <!-- Live AI Coach Feedback Bar (Hands-Free Tripod Mode keeps user in Step 2) -->
+          <div id="live-coach-bar" class="live-coach-bar" aria-live="polite" hidden>
+            <div class="live-coach-head">
+              <div class="live-coach-status">
+                <span id="live-coach-icon" class="live-coach-icon" aria-hidden="true"></span>
+                <span id="live-coach-kicker" class="live-coach-kicker">AI Coach</span>
+                <span id="live-coach-time" class="timestamp-text"></span>
+              </div>
+              <button type="button" id="live-coach-dismiss-btn" class="live-coach-dismiss" aria-label="Dismiss live coach feedback">×</button>
+            </div>
+            <div id="live-coach-safety" class="live-coach-safety" role="alert" hidden></div>
+            <p id="live-coach-instruction" class="live-coach-instruction"></p>
+            <p id="live-coach-issue" class="live-coach-issue" hidden></p>
+          </div>
+
+          <!-- Hands-Free Tripod Mode Bar -->
+          <div id="handsfree-bar" class="handsfree-bar" role="region" aria-label="Hands-Free Tripod Mode controls">
+            <div class="handsfree-controls-left">
+              <button type="button" id="handsfree-toggle-btn" class="btn btn-secondary btn-sm handsfree-toggle-btn" disabled>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="5 3 19 12 5 21 5 3" />
+                </svg>
+                <span id="handsfree-toggle-label">Start Hands-Free</span>
+              </button>
+
+              <label class="handsfree-interval-wrap" for="handsfree-interval-select">
+                <span class="handsfree-interval-label">Every</span>
+                <select id="handsfree-interval-select" class="handsfree-select" aria-label="Hands-free scan interval">
+                  <option value="4">4s</option>
+                  <option value="6" selected>6s</option>
+                  <option value="8">8s</option>
+                </select>
+              </label>
+
+              <label class="handsfree-voice-chip" title="Toggle automatic voice coaching">
+                <input type="checkbox" id="handsfree-voice-toggle" checked />
+                <span>Voice</span>
+              </label>
+            </div>
+
+            <div id="handsfree-status-badge" class="handsfree-status-badge" aria-live="polite">
+              <svg class="handsfree-ring" viewBox="0 0 24 24" aria-hidden="true">
+                <circle class="ring-track" cx="12" cy="12" r="9" />
+                <circle id="handsfree-ring-progress" class="ring-progress" cx="12" cy="12" r="9" />
+              </svg>
+              <span id="handsfree-status-text">Paused</span>
+            </div>
+          </div>
 
           <!-- Camera Controls -->
           <div class="camera-controls">
