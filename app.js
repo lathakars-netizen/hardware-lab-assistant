@@ -72,6 +72,9 @@
     isPlanning: false,
     lastSnapshotDataUrl: "",
     lastFeedback: null,
+    lastHighlights: [],
+    lastSnapshotHighlights: [],
+    showOverlays: true,
     lastCheckedStepIndex: null,
     lastAllCompleteAction: false,
     stepHistory: [],
@@ -149,6 +152,7 @@
     video: document.getElementById("camera-video"),
     viewportWrapper: document.getElementById("viewport-wrapper"),
     snapshotPreview: document.getElementById("snapshot-preview"),
+    cameraOverlayLayer: document.getElementById("camera-overlay-layer"),
     canvas: document.getElementById("capture-canvas"),
     handsfreeLivePill: document.getElementById("handsfree-live-pill"),
     handsfreeLivePillText: document.getElementById("handsfree-live-pill-text"),
@@ -165,6 +169,8 @@
     handsfreeToggleLabel: document.getElementById("handsfree-toggle-label"),
     handsfreeIntervalSelect: document.getElementById("handsfree-interval-select"),
     handsfreeVoiceToggle: document.getElementById("handsfree-voice-toggle"),
+    overlaysToggleBtn: document.getElementById("overlays-toggle-btn"),
+    overlaysToggleLabel: document.getElementById("overlays-toggle-label"),
     handsfreeStatusText: document.getElementById("handsfree-status-text"),
     handsfreeRingProgress: document.getElementById("handsfree-ring-progress"),
     cameraStateOverlay: document.getElementById("camera-state-overlay"),
@@ -202,6 +208,7 @@
     scanAgainBtn: document.getElementById("scan-again-btn"),
     voiceStatusNote: document.getElementById("voice-status-note"),
     feedbackSnapshotImg: document.getElementById("feedback-snapshot-img"),
+    snapshotOverlayLayer: document.getElementById("snapshot-overlay-layer"),
     feedbackSnapshotEmpty: document.getElementById("feedback-snapshot-empty"),
     snapshotTimestamp: document.getElementById("snapshot-timestamp"),
 
@@ -658,6 +665,7 @@
     state.handsFree.completedState = false;
     state.handsFree.lastSpokenKey = "";
     state.handsFree.lastSpokenStepKey = "";
+    clearCameraOverlays();
     saveBlueprint();
     renderBlueprintPreview();
     renderActiveStepBanner();
@@ -672,6 +680,7 @@
     state.handsFree.lastSpokenKey = "";
     state.handsFree.lastSpokenStepKey = "";
     els.liveCoachBar.hidden = true;
+    clearCameraOverlays();
     setPlannerError("");
     try {
       window.localStorage.removeItem(BLUEPRINT_STORAGE_KEY);
@@ -1026,6 +1035,7 @@
     if (state.handsFree.active) {
       stopHandsFree("Paused");
     }
+    clearCameraOverlays();
     if (state.stream) {
       state.stream.getTracks().forEach((track) => track.stop());
       state.stream = null;
@@ -1042,6 +1052,91 @@
         "Start Camera"
       );
     }
+  }
+
+  /* ------------------------------------------------------------------------
+     Phase 3: Visual Part Highlighting & Bounding Box Overlays
+     ------------------------------------------------------------------------ */
+  function normalizeHighlights(rawHighlights) {
+    if (!Array.isArray(rawHighlights)) return [];
+    const validTypes = new Set(["component", "target", "warning"]);
+    const normalized = [];
+
+    for (const item of rawHighlights) {
+      if (!item || typeof item !== "object") continue;
+      const label = typeof item.label === "string" ? item.label.trim().slice(0, 48) : "";
+      if (!label) continue;
+
+      const rawType = typeof item.type === "string" ? item.type.trim().toLowerCase() : "component";
+      const type = validTypes.has(rawType) ? rawType : "component";
+
+      if (!Array.isArray(item.box_2d) || item.box_2d.length !== 4) continue;
+      const coords = item.box_2d.map((val) => {
+        const n = Math.round(Number(val));
+        if (!Number.isFinite(n)) return null;
+        return Math.max(0, Math.min(1000, n));
+      });
+      if (coords.some((n) => n === null)) continue;
+
+      const [ymin, xmin, ymax, xmax] = coords;
+      if (ymax <= ymin || xmax <= xmin) continue;
+
+      normalized.push({ label, type, box_2d: [ymin, xmin, ymax, xmax] });
+      if (normalized.length >= 6) break;
+    }
+
+    return normalized;
+  }
+
+  function renderHighlights(layerEl, highlights) {
+    if (!layerEl) return;
+    layerEl.innerHTML = "";
+    layerEl.classList.toggle("is-hidden", !state.showOverlays);
+
+    const items = normalizeHighlights(highlights);
+    if (items.length === 0) return;
+
+    const fragment = document.createDocumentFragment();
+    items.forEach(({ label, type, box_2d }) => {
+      const [ymin, xmin, ymax, xmax] = box_2d;
+      const box = document.createElement("div");
+      box.className = `highlight-box type-${type}`;
+      box.style.top = `${ymin / 10}%`;
+      box.style.left = `${xmin / 10}%`;
+      box.style.height = `${(ymax - ymin) / 10}%`;
+      box.style.width = `${(xmax - xmin) / 10}%`;
+
+      const tag = document.createElement("span");
+      tag.className = `highlight-tag${ymin < 60 ? " tag-inside" : ""}`;
+      tag.textContent = label;
+
+      box.appendChild(tag);
+      fragment.appendChild(box);
+    });
+
+    layerEl.appendChild(fragment);
+  }
+
+  function clearCameraOverlays() {
+    state.lastHighlights = [];
+    if (els.cameraOverlayLayer) {
+      els.cameraOverlayLayer.innerHTML = "";
+    }
+  }
+
+  function updateOverlaysToggleUi() {
+    const on = Boolean(state.showOverlays);
+    els.overlaysToggleBtn.classList.toggle("is-on", on);
+    els.overlaysToggleBtn.setAttribute("aria-pressed", on ? "true" : "false");
+    els.overlaysToggleLabel.textContent = on ? "Overlays ON" : "Overlays OFF";
+
+    els.cameraOverlayLayer.classList.toggle("is-hidden", !on);
+    els.snapshotOverlayLayer.classList.toggle("is-hidden", !on);
+  }
+
+  function toggleOverlays() {
+    state.showOverlays = !state.showOverlays;
+    updateOverlaysToggleUi();
   }
 
   /* ------------------------------------------------------------------------
@@ -1217,6 +1312,7 @@
     state.handsFree.active = false;
     state.handsFree.completedState = Boolean(markComplete);
     state.handsFree.secondsRemaining = state.handsFree.intervalSeconds;
+    clearCameraOverlays();
     updateHandsFreeUi(statusLabel);
   }
 
@@ -1436,7 +1532,8 @@
           typeof data.next_instruction === "string" && data.next_instruction.trim()
             ? data.next_instruction.trim()
             : "Adjust the camera directly over the board and check again.",
-        safety_warning: typeof data.safety_warning === "string" ? data.safety_warning.trim() : ""
+        safety_warning: typeof data.safety_warning === "string" ? data.safety_warning.trim() : "",
+        highlights: normalizeHighlights(data.highlights)
       };
 
       const stepContext = {
@@ -1482,9 +1579,12 @@
       }
 
       state.lastFeedback = normalized;
+      state.lastHighlights = normalized.highlights;
+      state.lastSnapshotHighlights = normalized.highlights;
       state.lastCheckedStepIndex = stepContext.checkedIndex;
       state.lastAllCompleteAction = Boolean(stepContext.allComplete);
       renderFeedback(normalized, imageBase64, stepContext);
+      renderHighlights(els.cameraOverlayLayer, normalized.highlights);
       if (normalized.step_correct) {
         const logGoal = activeStep
           ? `Step ${activeStep.stepNumber} (${activeStep.title})`
@@ -1707,6 +1807,7 @@
       els.feedbackSnapshotImg.src = snapshotDataUrl;
       els.feedbackSnapshotImg.hidden = false;
       els.feedbackSnapshotEmpty.hidden = true;
+      renderHighlights(els.snapshotOverlayLayer, result.highlights || state.lastSnapshotHighlights);
       const now = new Date();
       els.snapshotTimestamp.textContent = now.toLocaleTimeString([], {
         hour: "2-digit",
@@ -1974,6 +2075,7 @@
         stopSpeaking();
       }
     });
+    els.overlaysToggleBtn.addEventListener("click", toggleOverlays);
     els.autoSpeakToggle.addEventListener("change", () => {
       els.handsfreeVoiceToggle.checked = els.autoSpeakToggle.checked;
       if (!els.autoSpeakToggle.checked) {
@@ -2045,6 +2147,7 @@
   renderBlueprintPreview();
   renderActiveStepBanner();
   renderStepHistory();
+  updateOverlaysToggleUi();
   updateHandsFreeUi("Paused");
   bindEvents();
 })();

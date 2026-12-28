@@ -244,6 +244,9 @@
               hidden
             />
 
+            <!-- AI Visual Part Highlighting & Bounding Box Layer -->
+            <div id="camera-overlay-layer" class="highlight-overlay-layer" aria-hidden="true"></div>
+
             <!-- Clean Framing Corners -->
             <div class="frame-guides" aria-hidden="true">
               <span class="corner tl"></span>
@@ -335,6 +338,20 @@
                 <input type="checkbox" id="handsfree-voice-toggle" checked />
                 <span>Voice</span>
               </label>
+
+              <button
+                type="button"
+                id="overlays-toggle-btn"
+                class="overlays-toggle-btn is-on"
+                aria-pressed="true"
+                title="Show or hide AI bounding box overlays"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="4 3" />
+                  <circle cx="12" cy="12" r="2.5" />
+                </svg>
+                <span id="overlays-toggle-label">Overlays ON</span>
+              </button>
             </div>
 
             <div id="handsfree-status-badge" class="handsfree-status-badge" aria-live="polite">
@@ -474,6 +491,7 @@
             </div>
             <div class="snapshot-frame">
               <img id="feedback-snapshot-img" alt="Last analyzed hardware circuit snapshot" hidden />
+              <div id="snapshot-overlay-layer" class="highlight-overlay-layer" aria-hidden="true"></div>
               <div id="feedback-snapshot-empty" class="snapshot-empty">
                 No snapshot captured yet.
               </div>

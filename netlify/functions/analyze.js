@@ -35,7 +35,14 @@
  *   "step_correct": boolean,
  *   "detected_issue": string,
  *   "next_instruction": string,
- *   "safety_warning": string
+ *   "safety_warning": string,
+ *   "highlights": [
+ *     {
+ *       "label": string,
+ *       "type": "component" | "target" | "warning",
+ *       "box_2d": [ymin, xmin, ymax, xmax] // normalized integers 0..1000
+ *     }
+ *   ]
  * }
  */
 
@@ -83,8 +90,9 @@ const SYSTEM_INSTRUCTION = [
   "When an Active Build Step is provided, focus your evaluation specifically on whether THAT step (its instruction and visual check hint) is completed safely and correctly—do not fail the user simply because later steps are not wired yet.",
   "Always check for safety hazards such as VCC-to-GND shorts, reversed polarity on LEDs/buzzers/electrolytic parts, missing current-limiting resistors for LEDs, and 5V vs 3.3V logic mismatches (especially with ESP32).",
   "Be concise, practical, and easy to follow when read aloud. Avoid markdown formatting inside JSON string values.",
-  "Return strictly a JSON object matching the required schema with keys: step_correct (boolean), detected_issue (string), next_instruction (string), safety_warning (string).",
-  "If there is no safety hazard visible, set safety_warning to an empty string."
+  "Return strictly a JSON object matching the required schema with keys: step_correct (boolean), detected_issue (string), next_instruction (string), safety_warning (string), highlights (array).",
+  "If there is no safety hazard visible, set safety_warning to an empty string.",
+  "For highlights, return 1 to 6 of the most relevant visible items for the active step (or [] if lighting/framing makes locations unclear). Each highlight MUST have: label (short 1-4 word part or issue name like 'ESP32', 'Echo Pin', or 'Loose Wire'), type ('component' for identified parts, 'target' for pins/areas relevant to the active step, or 'warning' for hazards/errors/obscured areas), and box_2d ([ymin, xmin, ymax, xmax] as normalized integers from 0 to 1000 relative to the full image frame)."
 ].join(" ");
 
 const PLAN_SYSTEM_INSTRUCTION = [
@@ -172,13 +180,39 @@ const RESPONSE_SCHEMA = {
       type: "STRING",
       description:
         "Urgent electrical safety warning (e.g., VCC/GND short check, 5V vs 3.3V warning, missing LED resistor). Empty string if no immediate warning applies."
+    },
+    highlights: {
+      type: "ARRAY",
+      description:
+        "1 to 6 most relevant visual highlights for the active step, or an empty array if nothing is clearly visible.",
+      items: {
+        type: "OBJECT",
+        properties: {
+          label: {
+            type: "STRING",
+            description: "Short part, pin, or issue name (e.g., 'ESP32', 'Echo Pin', 'Loose Wire')."
+          },
+          type: {
+            type: "STRING",
+            enum: ["component", "target", "warning"],
+            description: "Highlight style: 'component', 'target', or 'warning'."
+          },
+          box_2d: {
+            type: "ARRAY",
+            items: { type: "INTEGER" },
+            description: "Bounding box [ymin, xmin, ymax, xmax] as normalized integers from 0 to 1000."
+          }
+        },
+        required: ["label", "type", "box_2d"]
+      }
     }
   },
   required: [
     "step_correct",
     "detected_issue",
     "next_instruction",
-    "safety_warning"
+    "safety_warning",
+    "highlights"
   ]
 };
 
@@ -262,6 +296,41 @@ function stripCodeFences(rawText) {
 }
 
 /**
+ * Validate and normalize Gemini's 0..1000 bounding box highlights (max 6 items).
+ */
+function normalizeHighlights(rawHighlights) {
+  if (!Array.isArray(rawHighlights)) return [];
+
+  const validTypes = new Set(["component", "target", "warning"]);
+  const result = [];
+
+  for (const item of rawHighlights) {
+    if (!item || typeof item !== "object") continue;
+    const label = typeof item.label === "string" ? item.label.trim().slice(0, 48) : "";
+    if (!label) continue;
+
+    const rawType = typeof item.type === "string" ? item.type.trim().toLowerCase() : "component";
+    const type = validTypes.has(rawType) ? rawType : "component";
+
+    if (!Array.isArray(item.box_2d) || item.box_2d.length !== 4) continue;
+    const coords = item.box_2d.map((val) => {
+      const n = Math.round(Number(val));
+      if (!Number.isFinite(n)) return null;
+      return Math.max(0, Math.min(1000, n));
+    });
+    if (coords.some((n) => n === null)) continue;
+
+    const [ymin, xmin, ymax, xmax] = coords;
+    if (ymax <= ymin || xmax <= xmin) continue;
+
+    result.push({ label, type, box_2d: [ymin, xmin, ymax, xmax] });
+    if (result.length >= 6) break;
+  }
+
+  return result;
+}
+
+/**
  * Safely parse and normalize Gemini's inspection JSON text output.
  */
 function parseModelJson(rawText) {
@@ -276,7 +345,8 @@ function parseModelJson(rawText) {
         ? parsed.next_instruction.trim()
         : "Adjust your camera directly above the circuit under bright light and check again.",
     safety_warning:
-      typeof parsed.safety_warning === "string" ? parsed.safety_warning.trim() : ""
+      typeof parsed.safety_warning === "string" ? parsed.safety_warning.trim() : "",
+    highlights: normalizeHighlights(parsed.highlights)
   };
 }
 
@@ -635,6 +705,7 @@ async function handleInspectRequest(body, apiKey) {
   }
 
   promptLines.push(
+    "Include 1 to 6 visual highlights in the highlights array using normalized integer box_2d [ymin, xmin, ymax, xmax] coordinates from 0 to 1000 relative to the image frame ('component', 'target', or 'warning'). Return [] if nothing is clearly visible.",
     "Remember: if lighting is dim, focus is blurry, or wires overlap so pin connections cannot be verified with confidence, do NOT guess—set step_correct to false and tell the user how to adjust the camera."
   );
 
