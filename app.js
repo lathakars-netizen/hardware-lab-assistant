@@ -12,6 +12,7 @@
   "use strict";
 
   const ANALYZE_ENDPOINT = "/.netlify/functions/analyze";
+  const CONFIG_ENDPOINT = "/.netlify/functions/config";
   const MAX_CAPTURE_WIDTH = 1280;
   const JPEG_QUALITY = 0.82;
   const HISTORY_STORAGE_KEY = "hardware-lab-assistant:step-history";
@@ -88,11 +89,24 @@
       lastSpokenKey: "",
       lastSpokenStepKey: "",
       completedState: false
+    },
+    cloud: {
+      configured: false,
+      client: null,
+      user: null,
+      authMode: "signin",
+      authBusy: false,
+      builds: [],
+      buildsLoaded: false,
+      expandedLogIds: new Set(),
+      logsByProject: {},
+      pendingDeleteId: null
     }
   };
 
   function createEmptyBlueprint() {
     return {
+      activeProjectId: null,
       projectGoal: "",
       steps: [],
       currentStepIndex: 0,
@@ -216,7 +230,36 @@
     historyCountBadge: document.getElementById("history-count-badge"),
     clearHistoryBtn: document.getElementById("clear-history-btn"),
     historyEmptyState: document.getElementById("history-empty-state"),
-    stepHistoryList: document.getElementById("step-history-list")
+    stepHistoryList: document.getElementById("step-history-list"),
+
+    // Phase 4: Supabase Auth & My Builds Drawer
+    openAuthBtn: document.getElementById("open-auth-btn"),
+    accountSignedIn: document.getElementById("account-signed-in"),
+    cloudSyncDot: document.getElementById("cloud-sync-dot"),
+    accountEmail: document.getElementById("account-email"),
+    openBuildsBtn: document.getElementById("open-builds-btn"),
+    buildsCountBadge: document.getElementById("builds-count-badge"),
+    signOutBtn: document.getElementById("sign-out-btn"),
+    authModal: document.getElementById("auth-modal"),
+    closeAuthBtn: document.getElementById("close-auth-btn"),
+    authUnconfiguredNote: document.getElementById("auth-unconfigured-note"),
+    authModeTabs: document.getElementById("auth-mode-tabs"),
+    authTabSignin: document.getElementById("auth-tab-signin"),
+    authTabSignup: document.getElementById("auth-tab-signup"),
+    authForm: document.getElementById("auth-form"),
+    authEmailInput: document.getElementById("auth-email-input"),
+    authPasswordInput: document.getElementById("auth-password-input"),
+    authMessage: document.getElementById("auth-message"),
+    authSubmitBtn: document.getElementById("auth-submit-btn"),
+    authSubmitLabel: document.getElementById("auth-submit-label"),
+    authGuestBtn: document.getElementById("auth-guest-btn"),
+    buildsModal: document.getElementById("builds-modal"),
+    refreshBuildsBtn: document.getElementById("refresh-builds-btn"),
+    closeBuildsBtn: document.getElementById("close-builds-btn"),
+    buildsError: document.getElementById("builds-error"),
+    buildsLoading: document.getElementById("builds-loading"),
+    buildsEmpty: document.getElementById("builds-empty"),
+    buildsList: document.getElementById("builds-list")
   };
 
   /* ------------------------------------------------------------------------
@@ -321,6 +364,10 @@
         : [];
 
       return {
+        activeProjectId:
+          typeof parsed.activeProjectId === "string" && parsed.activeProjectId.trim()
+            ? parsed.activeProjectId.trim()
+            : null,
         projectGoal: typeof parsed.projectGoal === "string" ? parsed.projectGoal.trim() : "",
         steps,
         currentStepIndex,
@@ -670,6 +717,7 @@
     renderBlueprintPreview();
     renderActiveStepBanner();
     updateHandsFreeUi();
+    updateCloudProjectProgress();
   }
 
   function resetBlueprint() {
@@ -787,6 +835,11 @@
       updateContextStrip();
       renderBlueprintPreview();
       renderActiveStepBanner();
+
+      // Auto-save / upsert Blueprint to Supabase when signed in
+      if (generatedSteps.length > 0 && isCloudSignedIn()) {
+        upsertCloudProject();
+      }
     } catch (err) {
       console.error("Project planner error:", err);
       // Roll back the failed user turn so retrying doesn't duplicate it
@@ -1592,6 +1645,15 @@
         logVerifiedStep(normalized, logGoal, activeStep);
       }
 
+      // Sync inspection log and project progress to Supabase when signed in
+      if (isCloudSignedIn()) {
+        logCloudInspection({
+          activeStep,
+          normalized,
+          goal: payload.goal
+        });
+      }
+
       if (handsFree) {
         const stepKey = activeStep ? `step-${activeStep.stepNumber}` : "general";
         const autoSpeakOn = els.autoSpeakToggle.checked;
@@ -2012,6 +2074,877 @@
   }
 
   /* ------------------------------------------------------------------------
+     Phase 4: Supabase Auth & Cloud Session History (with localStorage fallback)
+     ------------------------------------------------------------------------ */
+  function isCloudSignedIn() {
+    return Boolean(state.cloud.client && state.cloud.user);
+  }
+
+  function setCloudSyncStatus(mode) {
+    if (!els.cloudSyncDot) return;
+    els.cloudSyncDot.classList.remove("is-syncing", "is-error");
+    if (mode === "syncing") {
+      els.cloudSyncDot.classList.add("is-syncing");
+    } else if (mode === "error") {
+      els.cloudSyncDot.classList.add("is-error");
+    }
+  }
+
+  function updateBuildsCountBadge() {
+    const count = state.cloud.builds.length;
+    if (!els.buildsCountBadge) return;
+    els.buildsCountBadge.textContent = String(count);
+    els.buildsCountBadge.hidden = count === 0;
+  }
+
+  function updateAccountUi() {
+    const signedIn = isCloudSignedIn();
+    els.openAuthBtn.hidden = signedIn;
+    els.accountSignedIn.hidden = !signedIn;
+
+    if (signedIn) {
+      els.accountEmail.textContent = state.cloud.user.email || "Account";
+      updateBuildsCountBadge();
+    } else {
+      els.accountEmail.textContent = "";
+      els.buildsCountBadge.hidden = true;
+    }
+
+    // Update unconfigured notice inside auth modal
+    const ready = Boolean(state.cloud.configured && state.cloud.client);
+    els.authUnconfiguredNote.hidden = ready;
+    els.authEmailInput.disabled = !ready || state.cloud.authBusy;
+    els.authPasswordInput.disabled = !ready || state.cloud.authBusy;
+    els.authSubmitBtn.disabled = !ready || state.cloud.authBusy;
+    els.authModeTabs.hidden = !ready;
+  }
+
+  function setAuthMessage(text, variant = "error") {
+    if (!text) {
+      els.authMessage.hidden = true;
+      els.authMessage.textContent = "";
+      els.authMessage.className = "inline-alert";
+      return;
+    }
+    els.authMessage.textContent = text;
+    els.authMessage.className = `inline-alert ${variant === "success" ? "success-alert" : "error-alert"}`;
+    els.authMessage.hidden = false;
+  }
+
+  function setAuthMode(mode) {
+    state.cloud.authMode = mode === "signup" ? "signup" : "signin";
+    const isSignup = state.cloud.authMode === "signup";
+    els.authTabSignin.classList.toggle("active", !isSignup);
+    els.authTabSignin.setAttribute("aria-selected", !isSignup ? "true" : "false");
+    els.authTabSignup.classList.toggle("active", isSignup);
+    els.authTabSignup.setAttribute("aria-selected", isSignup ? "true" : "false");
+    els.authSubmitLabel.textContent = isSignup ? "Create Account" : "Sign In";
+    els.authPasswordInput.setAttribute(
+      "autocomplete",
+      isSignup ? "new-password" : "current-password"
+    );
+    setAuthMessage("");
+  }
+
+  function openAuthModal(mode = "signin") {
+    setAuthMode(mode);
+    updateAccountUi();
+    els.authModal.hidden = false;
+    if (state.cloud.configured && state.cloud.client) {
+      window.setTimeout(() => els.authEmailInput.focus(), 40);
+    }
+  }
+
+  function closeAuthModal() {
+    els.authModal.hidden = true;
+    setAuthMessage("");
+  }
+
+  function openBuildsDrawer() {
+    if (!isCloudSignedIn()) {
+      openAuthModal("signin");
+      return;
+    }
+    els.buildsModal.hidden = false;
+    fetchCloudBuilds();
+  }
+
+  function closeBuildsDrawer() {
+    els.buildsModal.hidden = true;
+    state.cloud.pendingDeleteId = null;
+  }
+
+  async function initSupabase() {
+    try {
+      const response = await fetch(CONFIG_ENDPOINT, {
+        method: "GET",
+        cache: "no-store"
+      });
+      if (!response.ok) {
+        updateAccountUi();
+        return;
+      }
+
+      const cfg = await response.json().catch(() => null);
+      const supabaseUrl =
+        cfg && typeof cfg.supabaseUrl === "string" ? cfg.supabaseUrl.trim() : "";
+      const supabaseAnonKey =
+        cfg && typeof cfg.supabaseAnonKey === "string" ? cfg.supabaseAnonKey.trim() : "";
+
+      if (
+        !supabaseUrl ||
+        !supabaseAnonKey ||
+        !window.supabase ||
+        typeof window.supabase.createClient !== "function"
+      ) {
+        state.cloud.configured = false;
+        state.cloud.client = null;
+        updateAccountUi();
+        return;
+      }
+
+      const client = window.supabase.createClient(supabaseUrl, supabaseAnonKey);
+      state.cloud.configured = true;
+      state.cloud.client = client;
+
+      const { data: sessionData } = await client.auth.getSession();
+      state.cloud.user = sessionData && sessionData.session ? sessionData.session.user : null;
+      updateAccountUi();
+
+      if (state.cloud.user) {
+        fetchCloudBuilds({ silent: true });
+      }
+
+      client.auth.onAuthStateChange((_event, session) => {
+        const nextUser = session ? session.user : null;
+        const prevUserId = state.cloud.user ? state.cloud.user.id : null;
+        const nextUserId = nextUser ? nextUser.id : null;
+
+        state.cloud.user = nextUser;
+        updateAccountUi();
+
+        if (nextUserId && nextUserId !== prevUserId) {
+          fetchCloudBuilds({ silent: true });
+        } else if (!nextUserId) {
+          state.cloud.builds = [];
+          state.cloud.buildsLoaded = false;
+          state.cloud.expandedLogIds.clear();
+          state.cloud.logsByProject = {};
+          state.cloud.pendingDeleteId = null;
+          updateBuildsCountBadge();
+        }
+      });
+    } catch (err) {
+      // Guest fallback stays silently active when config endpoint is unreachable
+      console.warn("Supabase config unavailable; staying in Guest mode:", err.message || err);
+      state.cloud.configured = false;
+      state.cloud.client = null;
+      updateAccountUi();
+    }
+  }
+
+  async function handleAuthSubmit(event) {
+    event.preventDefault();
+    if (!state.cloud.configured || !state.cloud.client || state.cloud.authBusy) {
+      return;
+    }
+
+    const email = els.authEmailInput.value.trim();
+    const password = els.authPasswordInput.value;
+
+    if (!email || !password) {
+      setAuthMessage("Please enter both your email and password.");
+      return;
+    }
+    if (password.length < 6) {
+      setAuthMessage("Password must be at least 6 characters.");
+      return;
+    }
+
+    state.cloud.authBusy = true;
+    setAuthMessage("");
+    els.authSubmitLabel.textContent =
+      state.cloud.authMode === "signup" ? "Creating account..." : "Signing in...";
+    updateAccountUi();
+
+    try {
+      if (state.cloud.authMode === "signup") {
+        const { data, error } = await state.cloud.client.auth.signUp({
+          email,
+          password
+        });
+        if (error) throw error;
+
+        if (data && data.session && data.user) {
+          state.cloud.user = data.user;
+          els.authPasswordInput.value = "";
+          closeAuthModal();
+          updateAccountUi();
+          // Sync any existing local blueprint right away on first sign-up
+          if (state.blueprint.steps.length > 0) {
+            upsertCloudProject();
+          }
+          fetchCloudBuilds({ silent: true });
+        } else {
+          setAuthMessage(
+            "Account created! Check your email to confirm your address, then sign in.",
+            "success"
+          );
+          setAuthMode("signin");
+          els.authPasswordInput.value = "";
+        }
+      } else {
+        const { data, error } = await state.cloud.client.auth.signInWithPassword({
+          email,
+          password
+        });
+        if (error) throw error;
+
+        state.cloud.user = data && data.user ? data.user : null;
+        els.authPasswordInput.value = "";
+        closeAuthModal();
+        updateAccountUi();
+        fetchCloudBuilds({ silent: true });
+      }
+    } catch (err) {
+      setAuthMessage(err.message || "Authentication failed. Please check your credentials.");
+    } finally {
+      state.cloud.authBusy = false;
+      els.authSubmitLabel.textContent =
+        state.cloud.authMode === "signup" ? "Create Account" : "Sign In";
+      updateAccountUi();
+    }
+  }
+
+  async function handleSignOut() {
+    if (!state.cloud.client) return;
+    try {
+      await state.cloud.client.auth.signOut();
+    } catch (err) {
+      console.warn("Sign out error:", err);
+    }
+    state.cloud.user = null;
+    state.cloud.builds = [];
+    state.cloud.buildsLoaded = false;
+    state.cloud.expandedLogIds.clear();
+    state.cloud.logsByProject = {};
+    state.cloud.pendingDeleteId = null;
+    closeBuildsDrawer();
+    updateAccountUi();
+  }
+
+  function getCloudProjectStatus() {
+    return isBlueprintComplete() ? "completed" : "in_progress";
+  }
+
+  function getCloudComponentsPayload() {
+    const selected = getSelectedComponents().map((item) => ({
+      name: item.name,
+      qty: item.qty
+    }));
+    if (selected.length > 0) return selected;
+    return state.blueprint.detectedComponents.map((name) => ({ name, qty: 1 }));
+  }
+
+  async function upsertCloudProject({ createNew = false, goalOverride = "" } = {}) {
+    if (!isCloudSignedIn()) return null;
+
+    const title =
+      goalOverride ||
+      state.blueprint.projectGoal ||
+      els.goalInput.value.trim() ||
+      "Untitled Hardware Build";
+    const payload = {
+      user_id: state.cloud.user.id,
+      title,
+      components: getCloudComponentsPayload(),
+      steps: state.blueprint.steps,
+      current_step_index: state.blueprint.currentStepIndex,
+      status: getCloudProjectStatus()
+    };
+
+    setCloudSyncStatus("syncing");
+    try {
+      let row = null;
+
+      if (!createNew && state.blueprint.activeProjectId) {
+        const { data, error } = await state.cloud.client
+          .from("projects")
+          .update(payload)
+          .eq("id", state.blueprint.activeProjectId)
+          .select("*")
+          .maybeSingle();
+
+        if (error) throw error;
+        row = data;
+      }
+
+      if (!row) {
+        const { data, error } = await state.cloud.client
+          .from("projects")
+          .insert(payload)
+          .select("*")
+          .single();
+
+        if (error) throw error;
+        row = data;
+      }
+
+      if (row && row.id) {
+        state.blueprint.activeProjectId = String(row.id);
+        saveBlueprint();
+      }
+
+      setCloudSyncStatus("idle");
+      fetchCloudBuilds({ silent: true });
+      return row;
+    } catch (err) {
+      console.warn("Cloud project save failed:", err);
+      setCloudSyncStatus("error");
+      return null;
+    }
+  }
+
+  async function updateCloudProjectProgress() {
+    if (!isCloudSignedIn() || !state.blueprint.activeProjectId) return;
+
+    setCloudSyncStatus("syncing");
+    try {
+      const { error } = await state.cloud.client
+        .from("projects")
+        .update({
+          current_step_index: state.blueprint.currentStepIndex,
+          status: getCloudProjectStatus()
+        })
+        .eq("id", state.blueprint.activeProjectId);
+
+      if (error) throw error;
+
+      const cached = state.cloud.builds.find(
+        (b) => String(b.id) === String(state.blueprint.activeProjectId)
+      );
+      if (cached) {
+        cached.current_step_index = state.blueprint.currentStepIndex;
+        cached.status = getCloudProjectStatus();
+        if (!els.buildsModal.hidden) {
+          renderBuildsList();
+        }
+      }
+      setCloudSyncStatus("idle");
+    } catch (err) {
+      console.warn("Cloud progress update failed:", err);
+      setCloudSyncStatus("error");
+    }
+  }
+
+  async function logCloudInspection({ activeStep, normalized, goal }) {
+    if (!isCloudSignedIn()) return;
+
+    setCloudSyncStatus("syncing");
+    try {
+      let projectId = state.blueprint.activeProjectId;
+      if (!projectId) {
+        const saved = await upsertCloudProject({ createNew: true, goalOverride: goal });
+        projectId = saved && saved.id ? String(saved.id) : null;
+      }
+      if (!projectId) {
+        setCloudSyncStatus("error");
+        return;
+      }
+
+      const logRow = {
+        project_id: projectId,
+        step_number: activeStep ? activeStep.stepNumber : 0,
+        step_title: activeStep ? activeStep.title : "General Inspection",
+        step_correct: Boolean(normalized.step_correct),
+        detected_issue: normalized.detected_issue || "",
+        next_instruction: normalized.next_instruction || "",
+        safety_warning: normalized.safety_warning || ""
+      };
+
+      const { error: logError } = await state.cloud.client
+        .from("inspection_logs")
+        .insert(logRow);
+      if (logError) throw logError;
+
+      // Invalidate cached logs for this project so expanding Logs shows fresh data
+      delete state.cloud.logsByProject[projectId];
+
+      const { error: projError } = await state.cloud.client
+        .from("projects")
+        .update({
+          current_step_index: state.blueprint.currentStepIndex,
+          status: getCloudProjectStatus()
+        })
+        .eq("id", projectId);
+      if (projError) throw projError;
+
+      setCloudSyncStatus("idle");
+      fetchCloudBuilds({ silent: true });
+    } catch (err) {
+      console.warn("Cloud inspection log failed:", err);
+      setCloudSyncStatus("error");
+    }
+  }
+
+  function formatCloudTimestamp(rawIso) {
+    if (!rawIso) return "";
+    const date = new Date(rawIso);
+    if (Number.isNaN(date.getTime())) return "";
+    return date.toLocaleString([], {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  }
+
+  async function fetchCloudBuilds({ silent = false } = {}) {
+    if (!isCloudSignedIn()) return;
+
+    if (!silent) {
+      els.buildsError.hidden = true;
+      els.buildsEmpty.hidden = true;
+      els.buildsLoading.hidden = false;
+    }
+
+    try {
+      const { data: projects, error } = await state.cloud.client
+        .from("projects")
+        .select("*")
+        .order("created_at", { ascending: false });
+
+      if (error) throw error;
+
+      const list = Array.isArray(projects) ? projects : [];
+      const projectIds = list.map((p) => p.id).filter(Boolean);
+      const verifiedMap = {};
+
+      if (projectIds.length > 0) {
+        try {
+          const { data: verifiedLogs, error: logErr } = await state.cloud.client
+            .from("inspection_logs")
+            .select("project_id, step_number, step_correct")
+            .in("project_id", projectIds)
+            .eq("step_correct", true);
+
+          if (!logErr && Array.isArray(verifiedLogs)) {
+            verifiedLogs.forEach((entry) => {
+              const pid = String(entry.project_id);
+              const num = Number(entry.step_number);
+              if (!verifiedMap[pid]) verifiedMap[pid] = new Set();
+              if (Number.isInteger(num) && num > 0) {
+                verifiedMap[pid].add(num);
+              }
+            });
+          }
+        } catch {
+          // Graceful fallback if inspection_logs query isn't available
+        }
+      }
+
+      state.cloud.builds = list.map((proj) => {
+        const pid = String(proj.id);
+        const verifiedNums = verifiedMap[pid] ? Array.from(verifiedMap[pid]) : [];
+        return {
+          ...proj,
+          _verifiedStepNumbers: verifiedNums
+        };
+      });
+      state.cloud.buildsLoaded = true;
+      updateBuildsCountBadge();
+
+      if (!els.buildsModal.hidden) {
+        renderBuildsList();
+      }
+    } catch (err) {
+      console.warn("Failed to load cloud builds:", err);
+      if (!silent) {
+        els.buildsError.textContent = err.message || "Could not load saved builds.";
+        els.buildsError.hidden = false;
+      }
+    } finally {
+      if (!silent) {
+        els.buildsLoading.hidden = true;
+      }
+    }
+  }
+
+  async function loadProjectLogs(projectId) {
+    if (!isCloudSignedIn() || !projectId) return [];
+    const pid = String(projectId);
+
+    try {
+      const { data, error } = await state.cloud.client
+        .from("inspection_logs")
+        .select("*")
+        .eq("project_id", projectId)
+        .order("created_at", { ascending: false })
+        .limit(30);
+
+      if (error) throw error;
+      const rows = Array.isArray(data) ? data : [];
+      state.cloud.logsByProject[pid] = rows;
+      return rows;
+    } catch (err) {
+      console.warn("Failed to fetch inspection logs:", err);
+      state.cloud.logsByProject[pid] = { error: err.message || "Could not load logs." };
+      return [];
+    }
+  }
+
+  function applyLoadedComponents(savedComponents) {
+    // Reset catalog quantities while keeping defaults intact
+    state.components = DEFAULT_COMPONENTS.map((item) => ({ ...item, qty: 0 }));
+
+    if (!Array.isArray(savedComponents) || savedComponents.length === 0) {
+      renderComponents();
+      return [];
+    }
+
+    const appliedNames = [];
+    savedComponents.forEach((entry) => {
+      const rawName =
+        typeof entry === "string"
+          ? entry.trim()
+          : entry && typeof entry === "object" && typeof entry.name === "string"
+          ? entry.name.trim()
+          : "";
+      if (!rawName) return;
+
+      const qtyRaw =
+        entry && typeof entry === "object" ? Number(entry.qty) : 1;
+      const qty = Number.isFinite(qtyRaw) && qtyRaw > 0 ? Math.min(99, Math.round(qtyRaw)) : 1;
+
+      const existing = findMatchingComponent(rawName);
+      if (existing) {
+        existing.qty = Math.max(existing.qty, qty);
+        appliedNames.push(existing.name);
+      } else {
+        state.components.push({
+          id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: rawName,
+          tag: "Saved",
+          meta: "From cloud build",
+          icon: "custom",
+          qty
+        });
+        appliedNames.push(rawName);
+      }
+    });
+
+    renderComponents();
+    return Array.from(new Set(appliedNames));
+  }
+
+  function loadCloudBuild(project) {
+    if (!project) return;
+
+    if (state.handsFree.active) {
+      stopHandsFree("Paused");
+    }
+    clearCameraOverlays();
+
+    const steps = normalizeBlueprintSteps(project.steps);
+    const title = typeof project.title === "string" ? project.title.trim() : "";
+    const rawIdx = Number(project.current_step_index);
+    const currentStepIndex =
+      steps.length > 0 && Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < steps.length
+        ? rawIdx
+        : 0;
+
+    const validNums = new Set(steps.map((s) => s.stepNumber));
+    let completedStepNumbers = [];
+    if (project.status === "completed" && steps.length > 0) {
+      completedStepNumbers = steps.map((s) => s.stepNumber);
+    } else if (Array.isArray(project._verifiedStepNumbers)) {
+      completedStepNumbers = project._verifiedStepNumbers.filter((n) => validNums.has(n));
+    }
+
+    const detectedComponents = applyLoadedComponents(project.components);
+
+    state.goal = title;
+    els.goalInput.value = title;
+    state.blueprint = {
+      activeProjectId: String(project.id),
+      projectGoal: title,
+      steps,
+      currentStepIndex,
+      completedStepNumbers,
+      chatHistory: [
+        {
+          role: "model",
+          text: `Loaded saved build "${title || "Untitled Build"}". Resume from Step ${currentStepIndex + 1} whenever you're ready.`,
+          meta: steps.length > 0 ? `${completedStepNumbers.length}/${steps.length} verified` : ""
+        }
+      ],
+      detectedComponents
+    };
+    state.handsFree.completedState = isBlueprintComplete();
+
+    saveBlueprint();
+    updateContextStrip();
+    renderPlannerChat();
+    renderBlueprintPreview();
+    renderActiveStepBanner();
+    updateHandsFreeUi(state.handsFree.completedState ? "All steps verified!" : "Paused");
+    closeBuildsDrawer();
+    goToStep(1);
+  }
+
+  async function deleteCloudBuild(projectId) {
+    if (!isCloudSignedIn() || !projectId) return;
+    const pid = String(projectId);
+
+    setCloudSyncStatus("syncing");
+    try {
+      // Remove child logs first in case foreign key doesn't have ON DELETE CASCADE
+      await state.cloud.client.from("inspection_logs").delete().eq("project_id", projectId);
+
+      const { error } = await state.cloud.client
+        .from("projects")
+        .delete()
+        .eq("id", projectId);
+      if (error) throw error;
+
+      if (state.blueprint.activeProjectId === pid) {
+        state.blueprint.activeProjectId = null;
+        saveBlueprint();
+      }
+
+      state.cloud.builds = state.cloud.builds.filter((b) => String(b.id) !== pid);
+      state.cloud.expandedLogIds.delete(pid);
+      delete state.cloud.logsByProject[pid];
+      state.cloud.pendingDeleteId = null;
+      updateBuildsCountBadge();
+      renderBuildsList();
+      setCloudSyncStatus("idle");
+    } catch (err) {
+      console.warn("Delete build failed:", err);
+      els.buildsError.textContent = err.message || "Could not delete this build.";
+      els.buildsError.hidden = false;
+      setCloudSyncStatus("error");
+    }
+  }
+
+  function renderBuildLogsPanel(projectId) {
+    const pid = String(projectId);
+    const panel = document.createElement("div");
+    panel.className = "build-logs-panel";
+
+    const cached = state.cloud.logsByProject[pid];
+    if (!cached) {
+      const msg = document.createElement("p");
+      msg.className = "build-logs-msg";
+      msg.textContent = "Loading inspection logs...";
+      panel.appendChild(msg);
+      return panel;
+    }
+
+    if (cached && !Array.isArray(cached) && cached.error) {
+      const msg = document.createElement("p");
+      msg.className = "build-logs-msg";
+      msg.textContent = cached.error;
+      panel.appendChild(msg);
+      return panel;
+    }
+
+    if (cached.length === 0) {
+      const msg = document.createElement("p");
+      msg.className = "build-logs-msg";
+      msg.textContent = "No inspection logs recorded for this build yet.";
+      panel.appendChild(msg);
+      return panel;
+    }
+
+    const list = document.createElement("ul");
+    list.className = "build-log-list";
+
+    cached.forEach((log) => {
+      const item = document.createElement("li");
+      item.className = `build-log-item ${log.step_correct ? "pass" : "warn"}`;
+
+      const head = document.createElement("div");
+      head.className = "build-log-head";
+
+      const stepSpan = document.createElement("span");
+      stepSpan.className = "build-log-step";
+      stepSpan.textContent =
+        Number(log.step_number) > 0
+          ? `Step ${log.step_number}: ${log.step_title || ""}`.trim()
+          : log.step_title || "General Check";
+
+      const verdict = document.createElement("span");
+      verdict.className = "build-log-verdict";
+      verdict.textContent = log.step_correct ? "Verified" : "Adjust";
+
+      head.append(stepSpan, verdict);
+      item.appendChild(head);
+
+      if (log.safety_warning) {
+        const safety = document.createElement("p");
+        safety.className = "build-log-safety";
+        safety.textContent = `Safety: ${log.safety_warning}`;
+        item.appendChild(safety);
+      }
+
+      if (log.detected_issue) {
+        const issue = document.createElement("p");
+        issue.className = "build-log-text";
+        issue.textContent = `Issue: ${log.detected_issue}`;
+        item.appendChild(issue);
+      }
+
+      if (log.next_instruction) {
+        const next = document.createElement("p");
+        next.className = "build-log-text";
+        next.textContent = log.next_instruction;
+        item.appendChild(next);
+      }
+
+      const ts = formatCloudTimestamp(log.created_at);
+      if (ts) {
+        const time = document.createElement("span");
+        time.className = "timestamp-text";
+        time.textContent = ts;
+        item.appendChild(time);
+      }
+
+      list.appendChild(item);
+    });
+
+    panel.appendChild(list);
+    return panel;
+  }
+
+  function renderBuildsList() {
+    const builds = state.cloud.builds;
+    els.buildsList.innerHTML = "";
+    els.buildsEmpty.hidden = builds.length > 0;
+    if (builds.length === 0) return;
+
+    const fragment = document.createDocumentFragment();
+    builds.forEach((proj) => {
+      const pid = String(proj.id);
+      const isActive = state.blueprint.activeProjectId === pid;
+      const isCompleted = proj.status === "completed";
+      const steps = Array.isArray(proj.steps) ? proj.steps : [];
+      const totalSteps = steps.length;
+      const verifiedCount = isCompleted
+        ? totalSteps
+        : Array.isArray(proj._verifiedStepNumbers) && proj._verifiedStepNumbers.length > 0
+        ? Math.min(totalSteps, proj._verifiedStepNumbers.length)
+        : Math.min(totalSteps, Math.max(0, Number(proj.current_step_index) || 0));
+      const ts = formatCloudTimestamp(proj.updated_at || proj.created_at);
+
+      const li = document.createElement("li");
+      li.className = `build-card${isActive ? " is-active" : ""}`;
+
+      const main = document.createElement("div");
+      main.className = "build-card-main";
+      main.setAttribute("role", "button");
+      main.tabIndex = 0;
+      main.addEventListener("click", () => loadCloudBuild(proj));
+      main.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          loadCloudBuild(proj);
+        }
+      });
+
+      const top = document.createElement("div");
+      top.className = "build-card-top";
+
+      const title = document.createElement("h3");
+      title.className = "build-card-title";
+      title.textContent = proj.title || "Untitled Build";
+
+      const badges = document.createElement("div");
+      badges.className = "build-badges";
+
+      if (isActive) {
+        const activeBadge = document.createElement("span");
+        activeBadge.className = "build-status-badge active-build";
+        activeBadge.textContent = "Loaded";
+        badges.appendChild(activeBadge);
+      }
+
+      const statusBadge = document.createElement("span");
+      statusBadge.className = `build-status-badge ${isCompleted ? "completed" : "in-progress"}`;
+      statusBadge.textContent = isCompleted ? "Completed" : "In Progress";
+      badges.appendChild(statusBadge);
+
+      top.append(title, badges);
+
+      const meta = document.createElement("div");
+      meta.className = "build-card-meta";
+      const progressSpan = document.createElement("span");
+      progressSpan.textContent = `${verifiedCount}/${totalSteps} verified`;
+      meta.appendChild(progressSpan);
+      if (ts) {
+        const timeSpan = document.createElement("span");
+        timeSpan.textContent = ts;
+        meta.appendChild(timeSpan);
+      }
+
+      main.append(top, meta);
+
+      const actions = document.createElement("div");
+      actions.className = "build-card-actions";
+
+      const resumeBtn = document.createElement("button");
+      resumeBtn.type = "button";
+      resumeBtn.className = "btn btn-secondary btn-sm";
+      resumeBtn.textContent = isCompleted ? "Open" : "Resume";
+      resumeBtn.addEventListener("click", () => loadCloudBuild(proj));
+
+      const logsExpanded = state.cloud.expandedLogIds.has(pid);
+      const logsBtn = document.createElement("button");
+      logsBtn.type = "button";
+      logsBtn.className = "btn btn-ghost btn-sm";
+      logsBtn.textContent = logsExpanded ? "Hide Logs" : "Logs";
+      logsBtn.addEventListener("click", async () => {
+        if (state.cloud.expandedLogIds.has(pid)) {
+          state.cloud.expandedLogIds.delete(pid);
+          renderBuildsList();
+        } else {
+          state.cloud.expandedLogIds.add(pid);
+          renderBuildsList();
+          await loadProjectLogs(proj.id);
+          if (!els.buildsModal.hidden) {
+            renderBuildsList();
+          }
+        }
+      });
+
+      const isConfirmingDelete = state.cloud.pendingDeleteId === pid;
+      const deleteBtn = document.createElement("button");
+      deleteBtn.type = "button";
+      deleteBtn.className = "btn btn-ghost btn-sm build-delete-btn";
+      deleteBtn.textContent = isConfirmingDelete ? "Confirm Delete?" : "Delete";
+      deleteBtn.addEventListener("click", () => {
+        if (state.cloud.pendingDeleteId === pid) {
+          deleteCloudBuild(proj.id);
+        } else {
+          state.cloud.pendingDeleteId = pid;
+          renderBuildsList();
+        }
+      });
+
+      actions.append(resumeBtn, logsBtn, deleteBtn);
+      li.append(main, actions);
+
+      if (logsExpanded) {
+        li.appendChild(renderBuildLogsPanel(proj.id));
+      }
+
+      fragment.appendChild(li);
+    });
+
+    els.buildsList.appendChild(fragment);
+  }
+
+  /* ------------------------------------------------------------------------
      Event Wiring & Initialization
      ------------------------------------------------------------------------ */
   function bindEvents() {
@@ -2124,6 +3057,35 @@
     });
     els.clearHistoryBtn.addEventListener("click", clearStepHistory);
 
+    // Phase 4: Auth modal & My Builds drawer controls
+    els.openAuthBtn.addEventListener("click", () => openAuthModal("signin"));
+    els.closeAuthBtn.addEventListener("click", closeAuthModal);
+    els.authGuestBtn.addEventListener("click", closeAuthModal);
+    els.authTabSignin.addEventListener("click", () => setAuthMode("signin"));
+    els.authTabSignup.addEventListener("click", () => setAuthMode("signup"));
+    els.authForm.addEventListener("submit", handleAuthSubmit);
+    els.authModal.addEventListener("click", (event) => {
+      if (event.target === els.authModal) {
+        closeAuthModal();
+      }
+    });
+
+    els.openBuildsBtn.addEventListener("click", openBuildsDrawer);
+    els.closeBuildsBtn.addEventListener("click", closeBuildsDrawer);
+    els.refreshBuildsBtn.addEventListener("click", () => fetchCloudBuilds());
+    els.buildsModal.addEventListener("click", (event) => {
+      if (event.target === els.buildsModal) {
+        closeBuildsDrawer();
+      }
+    });
+    els.signOutBtn.addEventListener("click", handleSignOut);
+
+    window.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      if (!els.authModal.hidden) closeAuthModal();
+      if (!els.buildsModal.hidden) closeBuildsDrawer();
+    });
+
     // Cleanly stop media stream, hands-free loop, & speech when leaving page
     window.addEventListener("beforeunload", () => {
       stopHandsFree("Paused");
@@ -2149,5 +3111,7 @@
   renderStepHistory();
   updateOverlaysToggleUi();
   updateHandsFreeUi("Paused");
+  updateAccountUi();
   bindEvents();
+  initSupabase();
 })();

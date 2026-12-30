@@ -25,21 +25,47 @@
         </div>
       </div>
 
-      <!-- Step Indicator Navigation -->
-      <nav class="stepper" aria-label="Setup steps">
-        <button type="button" class="step-pill active" data-step-target="1">
-          <span class="step-num">1</span>
-          <span class="step-label">Parts</span>
-        </button>
-        <button type="button" class="step-pill" data-step-target="2">
-          <span class="step-num">2</span>
-          <span class="step-label">Camera</span>
-        </button>
-        <button type="button" class="step-pill" data-step-target="3">
-          <span class="step-num">3</span>
-          <span class="step-label">Feedback</span>
-        </button>
-      </nav>
+      <div class="topbar-right">
+        <!-- Step Indicator Navigation -->
+        <nav class="stepper" aria-label="Setup steps">
+          <button type="button" class="step-pill active" data-step-target="1">
+            <span class="step-num">1</span>
+            <span class="step-label">Parts</span>
+          </button>
+          <button type="button" class="step-pill" data-step-target="2">
+            <span class="step-num">2</span>
+            <span class="step-label">Camera</span>
+          </button>
+          <button type="button" class="step-pill" data-step-target="3">
+            <span class="step-num">3</span>
+            <span class="step-label">Feedback</span>
+          </button>
+        </nav>
+
+        <!-- Auth / Account Bar -->
+        <div id="account-bar" class="account-bar" aria-label="Account and cloud sync">
+          <button type="button" id="open-auth-btn" class="btn btn-secondary btn-sm account-signin-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
+            </svg>
+            <span>Sign In / Save Builds</span>
+          </button>
+
+          <div id="account-signed-in" class="account-signed-in" hidden>
+            <span class="account-user-pill" title="Cloud sync enabled">
+              <span id="cloud-sync-dot" class="cloud-sync-dot" aria-hidden="true"></span>
+              <span id="account-email" class="account-email"></span>
+            </span>
+            <button type="button" id="open-builds-btn" class="btn btn-secondary btn-sm">
+              My Builds
+              <span id="builds-count-badge" class="builds-count-badge" hidden>0</span>
+            </button>
+            <button type="button" id="sign-out-btn" class="btn btn-ghost btn-sm">
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
     </header>
 
     <main class="main-content">
@@ -528,6 +554,97 @@
     </footer>
   </div>
 
+  <!-- Auth Modal (Sign In / Sign Up / Guest) -->
+  <div id="auth-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title" hidden>
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <p class="eyebrow">Cloud Sync</p>
+          <h2 id="auth-modal-title" class="modal-title">Save Your Builds</h2>
+        </div>
+        <button type="button" id="close-auth-btn" class="modal-close-btn" aria-label="Close sign-in dialog">×</button>
+      </div>
+
+      <div id="auth-unconfigured-note" class="modal-notice" hidden>
+        Cloud sync is not configured on this deployment yet (<code>SUPABASE_URL</code> / <code>SUPABASE_ANON_KEY</code>). You can keep building in <strong>Guest mode</strong> — everything is saved locally in your browser.
+      </div>
+
+      <div id="auth-mode-tabs" class="auth-tabs" role="tablist" aria-label="Authentication mode">
+        <button type="button" id="auth-tab-signin" class="auth-tab active" role="tab" aria-selected="true">Sign In</button>
+        <button type="button" id="auth-tab-signup" class="auth-tab" role="tab" aria-selected="false">Sign Up</button>
+      </div>
+
+      <form id="auth-form" class="auth-form" novalidate>
+        <div class="form-field">
+          <label for="auth-email-input" class="field-label">Email</label>
+          <input
+            type="email"
+            id="auth-email-input"
+            class="text-input"
+            placeholder="you@example.com"
+            autocomplete="email"
+            required
+          />
+        </div>
+        <div class="form-field">
+          <label for="auth-password-input" class="field-label">Password</label>
+          <input
+            type="password"
+            id="auth-password-input"
+            class="text-input"
+            placeholder="Minimum 6 characters"
+            autocomplete="current-password"
+            minlength="6"
+            required
+          />
+        </div>
+
+        <p id="auth-message" class="inline-alert" role="alert" hidden></p>
+
+        <button type="submit" id="auth-submit-btn" class="btn btn-primary modal-submit-btn">
+          <span id="auth-submit-label">Sign In</span>
+        </button>
+      </form>
+
+      <div class="modal-divider"><span>or</span></div>
+
+      <button type="button" id="auth-guest-btn" class="btn btn-ghost modal-guest-btn">
+        Continue as Guest (localStorage)
+      </button>
+    </div>
+  </div>
+
+  <!-- My Builds Drawer / Modal -->
+  <div id="builds-modal" class="drawer-backdrop" role="dialog" aria-modal="true" aria-labelledby="builds-modal-title" hidden>
+    <aside class="drawer-panel">
+      <div class="modal-header drawer-header">
+        <div>
+          <p class="eyebrow">Cloud History</p>
+          <h2 id="builds-modal-title" class="modal-title">My Builds</h2>
+        </div>
+        <div class="drawer-header-actions">
+          <button type="button" id="refresh-builds-btn" class="btn btn-ghost btn-sm" aria-label="Refresh saved builds">
+            Refresh
+          </button>
+          <button type="button" id="close-builds-btn" class="modal-close-btn" aria-label="Close My Builds drawer">×</button>
+        </div>
+      </div>
+
+      <div class="drawer-body">
+        <p id="builds-error" class="inline-alert error-alert" role="alert" hidden></p>
+        <p id="builds-loading" class="builds-state-msg" hidden>Loading your saved builds...</p>
+        <div id="builds-empty" class="builds-empty" hidden>
+          <p class="builds-empty-title">No saved builds yet</p>
+          <p class="builds-empty-sub">Generate a blueprint in Step 1 using the AI Project Planner and it will automatically sync here.</p>
+        </div>
+        <ul id="builds-list" class="builds-list" aria-label="Saved cloud projects">
+          <!-- Populated by app.js -->
+        </ul>
+      </div>
+    </aside>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="app.js"></script>
 </body>
 </html>
