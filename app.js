@@ -49,16 +49,16 @@
      Default Hardware Catalog (10 required components)
      ------------------------------------------------------------------------ */
   const DEFAULT_COMPONENTS = [
-    { id: "arduino-uno", name: "Arduino Uno", tag: "5V MCU", meta: "ATmega328P board", icon: "board", qty: 0 },
-    { id: "esp32", name: "ESP32", tag: "3.3V MCU", meta: "Wi-Fi / BLE board", icon: "wifi", qty: 0 },
-    { id: "breadboard", name: "Breadboard", tag: "Proto", meta: "Solderless 400/830 pt", icon: "breadboard", qty: 0 },
-    { id: "jumper-wires", name: "Jumper Wires", tag: "Conn", meta: "M-M / M-F set", icon: "wires", qty: 0 },
-    { id: "led", name: "LED", tag: "Output", meta: "5mm diode (check polarity)", icon: "led", qty: 0 },
-    { id: "resistor-220", name: "220Ω Resistor", tag: "Passive", meta: "LED current limiter", icon: "resistor", qty: 0 },
-    { id: "hc-sr04", name: "HC-SR04 Ultrasonic Sensor", tag: "Sensor", meta: "5V distance module", icon: "ultrasonic", qty: 0 },
-    { id: "buzzer", name: "Buzzer", tag: "Output", meta: "Active or passive piezo", icon: "buzzer", qty: 0 },
-    { id: "servo-motor", name: "Servo Motor", tag: "Motion", meta: "SG90 / PWM actuator", icon: "servo", qty: 0 },
-    { id: "dht11", name: "DHT11 Sensor", tag: "Sensor", meta: "Temp & humidity", icon: "sensor", qty: 0 }
+    { id: "arduino-uno", name: "Arduino Uno", tag: "5V MCU", meta: "ATmega328P · 14 DIO / 6 AI", category: "mcu", icon: "board", qty: 0 },
+    { id: "esp32", name: "ESP32", tag: "3.3V MCU", meta: "Wi-Fi / BLE · 3.3V logic", category: "mcu", icon: "wifi", qty: 0 },
+    { id: "breadboard", name: "Breadboard", tag: "Proto", meta: "Solderless 400/830 tie-pts", category: "proto", icon: "breadboard", qty: 0 },
+    { id: "jumper-wires", name: "Jumper Wires", tag: "Conn", meta: "M-M / M-F 22AWG leads", category: "proto", icon: "wires", qty: 0 },
+    { id: "led", name: "LED", tag: "Output", meta: "5mm diode · ~2V / 20mA", category: "output", icon: "led", qty: 0 },
+    { id: "resistor-220", name: "220Ω Resistor", tag: "Passive", meta: "1/4W current limiter", category: "passive", icon: "resistor", qty: 0 },
+    { id: "hc-sr04", name: "HC-SR04 Ultrasonic Sensor", tag: "Sensor", meta: "5V · Trig / Echo 2–400cm", category: "sensor", icon: "ultrasonic", qty: 0 },
+    { id: "buzzer", name: "Buzzer", tag: "Output", meta: "Active / passive piezo", category: "output", icon: "buzzer", qty: 0 },
+    { id: "servo-motor", name: "Servo Motor", tag: "Motion", meta: "SG90 · 5V PWM actuator", category: "output", icon: "servo", qty: 0 },
+    { id: "dht11", name: "DHT11 Sensor", tag: "Sensor", meta: "3.3–5V · Temp & RH", category: "sensor", icon: "sensor", qty: 0 }
   ];
 
   /* ------------------------------------------------------------------------
@@ -67,8 +67,11 @@
   const state = {
     currentStep: 1,
     components: DEFAULT_COMPONENTS.map((item) => ({ ...item })),
+    componentSearch: "",
+    componentCategory: "all",
     goal: "",
     stream: null,
+    cameraStatus: "paused",
     isAnalyzing: false,
     isPlanning: false,
     lastSnapshotDataUrl: "",
@@ -76,6 +79,7 @@
     lastHighlights: [],
     lastSnapshotHighlights: [],
     showOverlays: true,
+    showAlignmentGuides: false,
     lastCheckedStepIndex: null,
     lastAllCompleteAction: false,
     stepHistory: [],
@@ -120,6 +124,18 @@
      DOM References
      ------------------------------------------------------------------------ */
   const els = {
+    appShell: document.getElementById("app-shell"),
+    headerProjectName: document.getElementById("header-project-name"),
+    railLeft: document.getElementById("rail-left"),
+    railLeftToggle: document.getElementById("rail-left-toggle"),
+    railRight: document.getElementById("rail-right"),
+    railRightToggle: document.getElementById("rail-right-toggle"),
+    railGuideEmpty: document.getElementById("rail-guide-empty"),
+    statusNetworkDot: document.getElementById("status-network-dot"),
+    statusNetworkText: document.getElementById("status-network-text"),
+    statusStageText: document.getElementById("status-stage-text"),
+    statusCameraText: document.getElementById("status-camera-text"),
+    statusSyncText: document.getElementById("status-sync-text"),
     stepPills: document.querySelectorAll(".step-pill"),
     stepPanels: {
       1: document.getElementById("step-1"),
@@ -144,6 +160,9 @@
     blueprintStepList: document.getElementById("blueprint-step-list"),
     goalInput: document.getElementById("project-goal"),
     quickGoalButtons: document.querySelectorAll(".chip-btn:not(.planner-chip)"),
+    componentSearchInput: document.getElementById("component-search-input"),
+    componentCategoryTabs: document.querySelectorAll("#component-category-tabs .cat-tab"),
+    componentEmptyFilter: document.getElementById("component-empty-filter"),
     componentGrid: document.getElementById("component-grid"),
     cartTotalCount: document.getElementById("cart-total-count"),
     selectedPreview: document.getElementById("selected-preview"),
@@ -167,6 +186,11 @@
     viewportWrapper: document.getElementById("viewport-wrapper"),
     snapshotPreview: document.getElementById("snapshot-preview"),
     cameraOverlayLayer: document.getElementById("camera-overlay-layer"),
+    alignmentGuidesLayer: document.getElementById("alignment-guides-layer"),
+    alignmentToggleBtn: document.getElementById("alignment-toggle-btn"),
+    alignmentToggleLabel: document.getElementById("alignment-toggle-label"),
+    cameraStatusBadge: document.getElementById("camera-status-badge"),
+    cameraStatusLabel: document.getElementById("camera-status-label"),
     canvas: document.getElementById("capture-canvas"),
     handsfreeLivePill: document.getElementById("handsfree-live-pill"),
     handsfreeLivePillText: document.getElementById("handsfree-live-pill-text"),
@@ -210,6 +234,9 @@
     safetyWarningBox: document.getElementById("safety-warning-box"),
     safetyWarningText: document.getElementById("safety-warning-text"),
     detectedIssueText: document.getElementById("detected-issue-text"),
+    reportVerifiedList: document.getElementById("report-verified-list"),
+    reportProblemsList: document.getElementById("report-problems-list"),
+    reportUnverifiedList: document.getElementById("report-unverified-list"),
     nextInstructionText: document.getElementById("next-instruction-text"),
     nextStepPreviewBox: document.getElementById("next-step-preview-box"),
     nextStepBadge: document.getElementById("next-step-badge"),
@@ -274,6 +301,17 @@
     }
 
     state.currentStep = target;
+    if (els.appShell) {
+      els.appShell.dataset.activeStage = String(target);
+    }
+    if (els.statusStageText) {
+      const stageLabels = {
+        1: "Stage 1: Prepare",
+        2: "Stage 2: Inspect",
+        3: "Stage 3: Review"
+      };
+      els.statusStageText.textContent = stageLabels[target] || "Stage 1: Prepare";
+    }
 
     els.stepPills.forEach((pill) => {
       const isActive = Number(pill.dataset.stepTarget) === target;
@@ -538,7 +576,7 @@
 
         const role = document.createElement("span");
         role.className = "chat-msg-role";
-        role.textContent = msg.role === "user" ? "You" : "AI Planner";
+        role.textContent = msg.role === "user" ? "You" : "Build Planner";
 
         const text = document.createElement("p");
         text.className = "chat-msg-text";
@@ -563,7 +601,7 @@
 
       const role = document.createElement("span");
       role.className = "chat-msg-role";
-      role.textContent = "AI Planner";
+      role.textContent = "Build Planner";
 
       const body = document.createElement("p");
       body.className = "chat-msg-text chat-msg-loading";
@@ -640,6 +678,11 @@
         badge.className = "bp-badge bp-badge-done";
         badge.textContent = "Verified";
         head.appendChild(badge);
+      } else {
+        const badge = document.createElement("span");
+        badge.className = "bp-badge bp-badge-pending";
+        badge.textContent = "Pending";
+        head.appendChild(badge);
       }
 
       const instruction = document.createElement("p");
@@ -663,7 +706,7 @@
 
   function updateCheckSetupButtonLabel() {
     const activeStep = getCurrentBlueprintStep();
-    const label = activeStep ? `Check Step ${activeStep.stepNumber}` : "Check My Setup";
+    const label = activeStep ? `Inspect Step ${activeStep.stepNumber}` : "Inspect Circuit";
     const iconSvg = els.checkSetupBtn.querySelector("svg");
     els.checkSetupBtn.innerHTML = "";
     if (iconSvg) {
@@ -676,6 +719,9 @@
     const { steps, currentStepIndex } = state.blueprint;
     const hasSteps = steps.length > 0;
     els.activeStepBanner.hidden = !hasSteps;
+    if (els.railGuideEmpty) {
+      els.railGuideEmpty.hidden = hasSteps;
+    }
     updateCheckSetupButtonLabel();
 
     if (!hasSteps) return;
@@ -785,7 +831,7 @@
         const errorMsg =
           data && data.error
             ? data.error
-            : `Planner request failed (HTTP ${response.status}). Make sure you're running via "netlify dev" or Netlify with GEMINI_API_KEY set.`;
+            : "Build planner is temporarily unavailable. Please try again in a moment.";
         throw new Error(errorMsg);
       }
 
@@ -850,7 +896,7 @@
       state.isPlanning = false;
       els.plannerSendBtn.disabled = false;
       els.plannerInput.disabled = false;
-      els.plannerSendLabel.textContent = "Plan Build";
+      els.plannerSendLabel.textContent = "Generate Blueprint";
       renderPlannerChat();
     }
   }
@@ -880,42 +926,86 @@
         : `Cart: ${formatSelectedSummary()}`;
   }
 
+  function updateHeaderProjectName() {
+    if (!els.headerProjectName) return;
+    const label =
+      (els.goalInput && els.goalInput.value.trim()) ||
+      state.blueprint.projectGoal ||
+      state.goal ||
+      "Untitled Build";
+    els.headerProjectName.textContent = label;
+  }
+
   function updateContextStrip() {
     const goalText = els.goalInput.value.trim();
     state.goal = goalText;
     els.contextGoalText.textContent = goalText || "General circuit inspection";
     els.contextPartsText.textContent = formatSelectedSummary();
+    updateHeaderProjectName();
+  }
+
+  function getFilteredComponents() {
+    const q = state.componentSearch.trim().toLowerCase();
+    const cat = state.componentCategory;
+    return state.components.filter((item) => {
+      const itemCat = item.category || "custom";
+      const catMatch =
+        cat === "all" ||
+        itemCat === cat ||
+        (cat === "proto" && itemCat === "custom");
+      if (!catMatch) return false;
+      if (!q) return true;
+      return (
+        item.name.toLowerCase().includes(q) ||
+        item.tag.toLowerCase().includes(q) ||
+        item.meta.toLowerCase().includes(q)
+      );
+    });
   }
 
   function renderComponents() {
     const fragment = document.createDocumentFragment();
+    const filtered = getFilteredComponents();
 
-    state.components.forEach((item) => {
+    if (els.componentEmptyFilter) {
+      els.componentEmptyFilter.hidden = filtered.length > 0;
+    }
+
+    filtered.forEach((item) => {
       const card = document.createElement("article");
       card.className = `component-card${item.qty > 0 ? " selected" : ""}`;
       card.setAttribute("role", "listitem");
 
-      const top = document.createElement("div");
-      top.className = "component-top";
-
-      const tag = document.createElement("span");
-      tag.className = "component-tag";
-      tag.textContent = item.tag;
+      const info = document.createElement("div");
+      info.className = "component-info";
 
       const iconWrap = document.createElement("div");
       iconWrap.className = "component-icon";
       iconWrap.setAttribute("aria-hidden", "true");
       iconWrap.innerHTML = ICONS[item.icon] || ICONS.custom;
 
+      const textWrap = document.createElement("div");
+      textWrap.className = "component-text";
+
+      const nameRow = document.createElement("div");
+      nameRow.className = "component-name-row";
+
       const name = document.createElement("h3");
       name.className = "component-name";
       name.textContent = item.name;
+
+      const tag = document.createElement("span");
+      tag.className = "component-tag";
+      tag.textContent = item.tag;
+
+      nameRow.append(name, tag);
 
       const meta = document.createElement("p");
       meta.className = "component-meta";
       meta.textContent = item.meta;
 
-      top.append(tag, iconWrap, name, meta);
+      textWrap.append(nameRow, meta);
+      info.append(iconWrap, textWrap);
 
       const qtyControl = document.createElement("div");
       qtyControl.className = "qty-control";
@@ -941,7 +1031,7 @@
       plusBtn.addEventListener("click", () => changeQuantity(item.id, 1));
 
       qtyControl.append(minusBtn, qtyVal, plusBtn);
-      card.append(top, qtyControl);
+      card.append(info, qtyControl);
       fragment.appendChild(card);
     });
 
@@ -982,7 +1072,8 @@
         id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         name: rawName,
         tag: "Custom",
-        meta: "Added by you",
+        meta: "User-added part",
+        category: "custom",
         icon: "custom",
         qty: 1
       });
@@ -1002,6 +1093,72 @@
   /* ------------------------------------------------------------------------
      Step 2: Live Camera Workbench & Snapshot Capture
      ------------------------------------------------------------------------ */
+  function setCameraStatusState(mode, labelOverride = "") {
+    const allowed = new Set(["live", "paused", "analyzing", "denied", "offline", "error"]);
+    const nextMode = allowed.has(mode) ? mode : "paused";
+    state.cameraStatus = nextMode;
+
+    const labels = {
+      live: "LIVE",
+      paused: "PAUSED",
+      analyzing: "ANALYZING",
+      denied: "PERMISSION DENIED",
+      offline: "OFFLINE",
+      error: "ERROR"
+    };
+    const statusBarLabels = {
+      live: "Camera: Live",
+      paused: "Camera: Paused",
+      analyzing: "Camera: Analyzing",
+      denied: "Camera: Denied",
+      offline: "Camera: Offline",
+      error: "Camera: Error"
+    };
+
+    const text = labelOverride || labels[nextMode];
+    if (els.cameraStatusBadge) {
+      els.cameraStatusBadge.className = `camera-state-pill state-${nextMode}`;
+    }
+    if (els.cameraStatusLabel) {
+      els.cameraStatusLabel.textContent = text;
+    }
+    if (els.statusCameraText) {
+      els.statusCameraText.textContent = statusBarLabels[nextMode] || "Camera: Paused";
+    }
+  }
+
+  function updateNetworkStatus() {
+    const online = navigator.onLine !== false;
+    if (els.statusNetworkDot) {
+      els.statusNetworkDot.classList.toggle("is-offline", !online);
+    }
+    if (els.statusNetworkText) {
+      els.statusNetworkText.textContent = online ? "Online" : "Offline";
+    }
+    if (!online) {
+      setCameraStatusState("offline");
+      setCameraError("You appear to be offline. Circuit inspection requires an active connection.");
+    } else if (state.cameraStatus === "offline") {
+      setCameraError("");
+      setCameraStatusState(state.stream ? "live" : "paused");
+    }
+  }
+
+  function toggleAlignmentGuides() {
+    state.showAlignmentGuides = !state.showAlignmentGuides;
+    const on = state.showAlignmentGuides;
+    if (els.alignmentGuidesLayer) {
+      els.alignmentGuidesLayer.hidden = !on;
+    }
+    if (els.alignmentToggleBtn) {
+      els.alignmentToggleBtn.classList.toggle("is-on", on);
+      els.alignmentToggleBtn.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+    if (els.alignmentToggleLabel) {
+      els.alignmentToggleLabel.textContent = on ? "Guides ON" : "Guides OFF";
+    }
+  }
+
   function setCameraError(message) {
     if (!message) {
       els.cameraErrorBanner.hidden = true;
@@ -1023,6 +1180,7 @@
     setCameraError("");
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setCameraStatusState("error");
       showCameraOverlay(
         "Camera unavailable",
         "Your browser cannot access the camera here (requires HTTPS or localhost). You can still upload a snapshot below.",
@@ -1066,18 +1224,26 @@
       els.toggleCameraBtn.textContent = "Stop Camera";
       els.checkSetupBtn.disabled = false;
       els.handsfreeToggleBtn.disabled = false;
+      setCameraStatusState(navigator.onLine === false ? "offline" : "live");
     } catch (err) {
       console.error("Camera access error:", err);
       let friendlyMsg = "Could not start the camera. Check permissions or upload a photo instead.";
+      let statusMode = "error";
+      let stateTitle = "Camera error";
       if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
         friendlyMsg = "Camera permission was denied. Allow camera access in your browser settings or upload a photo.";
+        statusMode = "denied";
+        stateTitle = "Permission denied";
       } else if (err.name === "NotFoundError" || err.name === "DevicesNotFoundError") {
         friendlyMsg = "No camera device was detected. Connect a webcam or upload a photo of your circuit.";
+        stateTitle = "No camera found";
       } else if (err.name === "NotReadableError") {
         friendlyMsg = "Camera is already in use by another app or tab. Close it and try again.";
+        stateTitle = "Camera busy";
       }
 
-      showCameraOverlay("Camera offline", friendlyMsg, "Try Again");
+      setCameraStatusState(statusMode);
+      showCameraOverlay(stateTitle, friendlyMsg, "Try Again");
       els.toggleCameraBtn.textContent = "Start Camera";
       els.checkSetupBtn.disabled = true;
       els.handsfreeToggleBtn.disabled = true;
@@ -1099,6 +1265,7 @@
     els.handsfreeToggleBtn.disabled = true;
 
     if (!silent) {
+      setCameraStatusState("paused");
       showCameraOverlay(
         "Camera paused",
         "Tap Start Camera to resume live inspection or upload a snapshot.",
@@ -1522,9 +1689,16 @@
     const handsFree = Boolean(options && options.handsFree);
     if (state.isAnalyzing) return;
 
+    if (navigator.onLine === false) {
+      setCameraStatusState("offline");
+      setCameraError("Cannot inspect while offline. Reconnect to the internet and try again.");
+      return;
+    }
+
     state.isAnalyzing = true;
     state.lastSnapshotDataUrl = imageBase64;
     setCameraError("");
+    setCameraStatusState("analyzing");
 
     if (handsFree) {
       // Keep the live video visible during tripod auto-inspection
@@ -1574,7 +1748,7 @@
         const errorMsg =
           data && data.error
             ? data.error
-            : `Analysis request failed (HTTP ${response.status}). Make sure the site is deployed on Netlify or running via "netlify dev" with GEMINI_API_KEY set.`;
+            : "Inspection service is temporarily unavailable. Please try again in a moment.";
         throw new Error(errorMsg);
       }
 
@@ -1751,6 +1925,9 @@
       }
     } finally {
       state.isAnalyzing = false;
+      setCameraStatusState(
+        navigator.onLine === false ? "offline" : state.stream ? "live" : "paused"
+      );
       if (!handsFree) {
         els.analyzingOverlay.hidden = true;
         els.snapshotPreview.hidden = true;
@@ -1796,6 +1973,18 @@
   /* ------------------------------------------------------------------------
      Step 3: Feedback Rendering & SpeechSynthesis Voice Output
      ------------------------------------------------------------------------ */
+  function populateReportList(listEl, items) {
+    if (!listEl) return;
+    listEl.innerHTML = "";
+    const fragment = document.createDocumentFragment();
+    items.forEach((text) => {
+      const li = document.createElement("li");
+      li.textContent = text;
+      fragment.appendChild(li);
+    });
+    listEl.appendChild(fragment);
+  }
+
   function renderFeedback(result, snapshotDataUrl, stepContext = null) {
     const isCorrect = Boolean(result.step_correct);
     const checkedStep = stepContext && stepContext.checkedStep ? stepContext.checkedStep : null;
@@ -1811,13 +2000,13 @@
       : "Action needed";
     els.statusTitle.textContent = isCorrect
       ? stepContext && stepContext.allComplete
-        ? "All Steps Verified!"
-        : "Setup Looks Good"
-      : "Adjustment or Closer View Needed";
+        ? "All Blueprint Steps Verified"
+        : "Visual Check Passed"
+      : "Adjustment or Closer Inspection Needed";
 
     if (checkedStep) {
       els.feedbackStepBanner.hidden = false;
-      els.feedbackStepLabel.textContent = `Checked Step ${checkedStep.stepNumber} of ${state.blueprint.steps.length}`;
+      els.feedbackStepLabel.textContent = `Evaluated Step ${checkedStep.stepNumber} of ${state.blueprint.steps.length}`;
       els.feedbackStepName.textContent = checkedStep.title;
     } else {
       els.feedbackStepBanner.hidden = true;
@@ -1831,11 +2020,76 @@
       els.safetyWarningText.textContent = "";
     }
 
-    els.detectedIssueText.textContent =
+    const issueText =
       result.detected_issue ||
       (isCorrect
         ? "No wiring or visibility issues detected in this snapshot."
         : "Unable to confirm connections clearly from this angle.");
+    els.detectedIssueText.textContent = issueText;
+
+    // 1. Verified connections (strictly from real analysis)
+    const verifiedItems = [];
+    const highlights = Array.isArray(result.highlights) ? result.highlights : [];
+    const observedParts = highlights
+      .filter((h) => h && h.type !== "warning" && h.label)
+      .map((h) => h.label);
+    if (isCorrect) {
+      verifiedItems.push(
+        checkedStep
+          ? `Step ${checkedStep.stepNumber} (${checkedStep.title}) matches visible layout.`
+          : "Visible circuit layout matches the active project goal."
+      );
+      if (observedParts.length > 0) {
+        verifiedItems.push(`Observed in frame: ${Array.from(new Set(observedParts)).join(", ")}.`);
+      }
+    } else {
+      verifiedItems.push("No connections verified in this snapshot.");
+    }
+    populateReportList(els.reportVerifiedList, verifiedItems);
+
+    // 2. Suspected problems
+    const problemItems = [];
+    if (result.safety_warning) {
+      problemItems.push(`Safety: ${result.safety_warning}`);
+    }
+    if (result.detected_issue) {
+      problemItems.push(result.detected_issue);
+    } else if (!isCorrect) {
+      problemItems.push("Connections could not be confirmed from this angle or lighting.");
+    }
+    const warningHighlights = highlights
+      .filter((h) => h && h.type === "warning" && h.label)
+      .map((h) => h.label);
+    if (warningHighlights.length > 0) {
+      problemItems.push(`Flagged regions: ${Array.from(new Set(warningHighlights)).join(", ")}.`);
+    }
+    if (problemItems.length === 0) {
+      problemItems.push("No problems detected in visible area.");
+    }
+    populateReportList(els.reportProblemsList, problemItems);
+
+    // 3. Unverified connections
+    const unverifiedItems = [];
+    if (!isCorrect) {
+      unverifiedItems.push(
+        checkedStep
+          ? `Step ${checkedStep.stepNumber} (${checkedStep.title}) remains unverified.`
+          : "Active circuit connections remain unverified."
+      );
+    }
+    if (state.blueprint.steps.length > 0) {
+      const remaining = state.blueprint.steps.filter(
+        (s) => !state.blueprint.completedStepNumbers.includes(s.stepNumber)
+      );
+      if (remaining.length > 0) {
+        const listText = remaining.map((s) => `Step ${s.stepNumber}`).join(", ");
+        unverifiedItems.push(`Pending blueprint steps: ${listText}.`);
+      }
+    }
+    unverifiedItems.push(
+      "Electrical continuity, breadboard rail contacts, and exact component values require physical multimeter testing."
+    );
+    populateReportList(els.reportUnverifiedList, unverifiedItems);
 
     els.nextInstructionText.textContent = result.next_instruction;
     els.speakBtn.disabled = !result.next_instruction;
@@ -2081,12 +2335,24 @@
   }
 
   function setCloudSyncStatus(mode) {
-    if (!els.cloudSyncDot) return;
-    els.cloudSyncDot.classList.remove("is-syncing", "is-error");
-    if (mode === "syncing") {
-      els.cloudSyncDot.classList.add("is-syncing");
-    } else if (mode === "error") {
-      els.cloudSyncDot.classList.add("is-error");
+    if (els.cloudSyncDot) {
+      els.cloudSyncDot.classList.remove("is-syncing", "is-error");
+      if (mode === "syncing") {
+        els.cloudSyncDot.classList.add("is-syncing");
+      } else if (mode === "error") {
+        els.cloudSyncDot.classList.add("is-error");
+      }
+    }
+    if (els.statusSyncText) {
+      if (!isCloudSignedIn()) {
+        els.statusSyncText.textContent = "Sync: Local";
+      } else if (mode === "syncing") {
+        els.statusSyncText.textContent = "Sync: Syncing...";
+      } else if (mode === "error") {
+        els.statusSyncText.textContent = "Sync: Error";
+      } else {
+        els.statusSyncText.textContent = "Sync: Cloud";
+      }
     }
   }
 
@@ -2105,9 +2371,11 @@
     if (signedIn) {
       els.accountEmail.textContent = state.cloud.user.email || "Account";
       updateBuildsCountBadge();
+      if (els.statusSyncText) els.statusSyncText.textContent = "Sync: Cloud";
     } else {
       els.accountEmail.textContent = "";
       els.buildsCountBadge.hidden = true;
+      if (els.statusSyncText) els.statusSyncText.textContent = "Sync: Local";
     }
 
     // Update unconfigured notice inside auth modal
@@ -2953,16 +3221,56 @@
       btn.addEventListener("click", () => goToStep(btn.dataset.stepTarget));
     });
 
-    // AI Project Planner controls
+    // Build Planner controls
     els.plannerForm.addEventListener("submit", handlePlannerSubmit);
     els.plannerPromptChips.forEach((chip) => {
       chip.addEventListener("click", () => {
         els.plannerInput.value = chip.dataset.prompt || "";
+        if (chip.dataset.goal) {
+          els.goalInput.value = chip.dataset.goal;
+          updateContextStrip();
+        }
         els.plannerInput.focus();
       });
     });
     els.resetPlanBtn.addEventListener("click", resetBlueprint);
     els.blueprintStartBtn.addEventListener("click", () => goToStep(2));
+
+    // Component Library search & category filters
+    if (els.componentSearchInput) {
+      els.componentSearchInput.addEventListener("input", () => {
+        state.componentSearch = els.componentSearchInput.value;
+        renderComponents();
+      });
+    }
+    if (els.componentCategoryTabs && els.componentCategoryTabs.length > 0) {
+      els.componentCategoryTabs.forEach((tab) => {
+        tab.addEventListener("click", () => {
+          const cat = tab.dataset.category || "all";
+          state.componentCategory = cat;
+          els.componentCategoryTabs.forEach((t) => {
+            const active = t === tab;
+            t.classList.toggle("active", active);
+            t.setAttribute("aria-selected", active ? "true" : "false");
+          });
+          renderComponents();
+        });
+      });
+    }
+
+    // Collapsible mobile rails
+    if (els.railLeftToggle && els.railLeft) {
+      els.railLeftToggle.addEventListener("click", () => {
+        const collapsed = els.railLeft.classList.toggle("is-collapsed");
+        els.railLeftToggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      });
+    }
+    if (els.railRightToggle && els.railRight) {
+      els.railRightToggle.addEventListener("click", () => {
+        const collapsed = els.railRight.classList.toggle("is-collapsed");
+        els.railRightToggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      });
+    }
 
     // Active blueprint step navigation inside Camera Workbench
     els.prevBlueprintStepBtn.addEventListener("click", () => {
@@ -2983,6 +3291,7 @@
 
     els.goalInput.addEventListener("input", () => {
       state.goal = els.goalInput.value.trim();
+      updateHeaderProjectName();
     });
 
     els.customItemForm.addEventListener("submit", handleCustomItemSubmit);
@@ -3009,6 +3318,11 @@
       }
     });
     els.overlaysToggleBtn.addEventListener("click", toggleOverlays);
+    if (els.alignmentToggleBtn) {
+      els.alignmentToggleBtn.addEventListener("click", toggleAlignmentGuides);
+    }
+    window.addEventListener("online", updateNetworkStatus);
+    window.addEventListener("offline", updateNetworkStatus);
     els.autoSpeakToggle.addEventListener("change", () => {
       els.handsfreeVoiceToggle.checked = els.autoSpeakToggle.checked;
       if (!els.autoSpeakToggle.checked) {
@@ -3112,6 +3426,9 @@
   updateOverlaysToggleUi();
   updateHandsFreeUi("Paused");
   updateAccountUi();
+  updateHeaderProjectName();
+  setCameraStatusState(navigator.onLine === false ? "offline" : "paused");
+  updateNetworkStatus();
   bindEvents();
   initSupabase();
 })();

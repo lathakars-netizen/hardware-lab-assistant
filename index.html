@@ -3,52 +3,67 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#0b0f14" />
-  <title>Hardware Lab Assistant</title>
+  <meta name="theme-color" content="#126C72" />
+  <title>Hardware Lab Assistant — Electronics Prototyping Workbench</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <div class="app-shell">
-    <!-- Top Bar -->
+  <div class="app-shell" id="app-shell" data-active-stage="1">
+    <!-- Compact Workspace Header -->
     <header class="topbar">
-      <div class="brand">
-        <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="4" y="4" width="16" height="16" rx="2" />
-            <rect x="9" y="9" width="6" height="6" />
-            <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3" />
-          </svg>
+      <div class="topbar-left">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="4" width="16" height="16" rx="2" />
+              <rect x="9" y="9" width="6" height="6" />
+              <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3" />
+            </svg>
+          </div>
+          <div class="brand-text">
+            <h1>Hardware Lab Assistant</h1>
+            <p class="subtitle">Electronics Prototyping Workbench</p>
+          </div>
         </div>
-        <div>
-          <h1>Hardware Lab Assistant</h1>
-          <p class="subtitle">AI-guided breadboard &amp; wiring checker</p>
+
+        <div class="header-project-pill" title="Active project">
+          <span class="header-project-label">Project</span>
+          <span id="header-project-name" class="header-project-name">Untitled Build</span>
         </div>
       </div>
 
-      <div class="topbar-right">
-        <!-- Step Indicator Navigation -->
-        <nav class="stepper" aria-label="Setup steps">
-          <button type="button" class="step-pill active" data-step-target="1">
-            <span class="step-num">1</span>
-            <span class="step-label">Parts</span>
-          </button>
-          <button type="button" class="step-pill" data-step-target="2">
-            <span class="step-num">2</span>
-            <span class="step-label">Camera</span>
-          </button>
-          <button type="button" class="step-pill" data-step-target="3">
-            <span class="step-num">3</span>
-            <span class="step-label">Feedback</span>
-          </button>
-        </nav>
+      <!-- 3-Stage Navigation -->
+      <nav class="stepper" aria-label="Workbench stages">
+        <button type="button" class="step-pill active" data-step-target="1" aria-current="step">
+          <span class="step-num">1</span>
+          <span class="step-label">Prepare</span>
+        </button>
+        <button type="button" class="step-pill" data-step-target="2">
+          <span class="step-num">2</span>
+          <span class="step-label">Inspect</span>
+        </button>
+        <button type="button" class="step-pill" data-step-target="3">
+          <span class="step-num">3</span>
+          <span class="step-label">Review</span>
+        </button>
+      </nav>
 
-        <!-- Auth / Account Bar -->
+      <!-- Save & Auth Controls -->
+      <div class="topbar-right">
         <div id="account-bar" class="account-bar" aria-label="Account and cloud sync">
           <button type="button" id="open-auth-btn" class="btn btn-secondary btn-sm account-signin-btn">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
+              <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+              <polyline points="17 21 17 13 7 13 7 21" />
+              <polyline points="7 3 7 8 15 8" />
             </svg>
-            <span>Sign In / Save Builds</span>
+            <span>Sign In / Save</span>
           </button>
 
           <div id="account-signed-in" class="account-signed-in" hidden>
@@ -57,7 +72,7 @@
               <span id="account-email" class="account-email"></span>
             </span>
             <button type="button" id="open-builds-btn" class="btn btn-secondary btn-sm">
-              My Builds
+              Saved Projects
               <span id="builds-count-badge" class="builds-count-badge" hidden>0</span>
             </button>
             <button type="button" id="sign-out-btn" class="btn btn-ghost btn-sm">
@@ -68,505 +83,668 @@
       </div>
     </header>
 
-    <main class="main-content">
-      <!-- STEP 1: COMPONENT CART UI -->
-      <section id="step-1" class="step-panel active" aria-labelledby="step-1-heading">
-        <div class="panel-header">
-          <div>
-            <p class="eyebrow">Step 1 of 3</p>
-            <h2 id="step-1-heading">Select Your Components</h2>
-            <p class="panel-desc">Pick the parts on your desk and describe what you are building.</p>
+    <!-- Unified 3-Column Desktop Workbench (Sequential on Mobile) -->
+    <div class="workbench-grid">
+      <!-- LEFT RAIL: Component Library -->
+      <aside class="rail rail-left" id="rail-left" aria-label="Component Library">
+        <div class="rail-header">
+          <div class="rail-title-group">
+            <h2 class="rail-title">Component Library</h2>
+            <span class="mono-badge" id="cart-summary-badge" aria-live="polite">
+              <span id="cart-total-count">0</span> selected
+            </span>
           </div>
-          <div class="cart-badge" id="cart-summary-badge" aria-live="polite">
-            <span id="cart-total-count">0</span> items selected
-          </div>
+          <button
+            type="button"
+            id="rail-left-toggle"
+            class="rail-collapse-btn"
+            aria-expanded="true"
+            aria-controls="rail-left-body"
+            aria-label="Toggle Component Library"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </button>
         </div>
 
-        <!-- AI Project Planner Chat Panel -->
-        <section class="card planner-card" aria-labelledby="planner-heading">
-          <div class="planner-header">
-            <div class="planner-title-group">
-              <div class="planner-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z" />
-                </svg>
-              </div>
-              <div>
-                <h3 id="planner-heading" class="planner-title">AI Project Planner</h3>
-                <p class="planner-subtitle">Describe your build to auto-fill parts, goal, and a step-by-step wiring blueprint.</p>
-              </div>
+        <div class="rail-body" id="rail-left-body">
+          <div class="library-toolbar">
+            <div class="search-wrap">
+              <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
+              <label for="component-search-input" class="sr-only">Search components</label>
+              <input
+                type="search"
+                id="component-search-input"
+                class="text-input search-input"
+                placeholder="Search parts or specs..."
+                autocomplete="off"
+              />
             </div>
-            <button type="button" id="reset-plan-btn" class="btn btn-ghost btn-sm" hidden>
-              Reset Plan
-            </button>
+
+            <div id="component-category-tabs" class="category-tabs" role="tablist" aria-label="Component categories">
+              <button type="button" class="cat-tab active" data-category="all" role="tab" aria-selected="true">All</button>
+              <button type="button" class="cat-tab" data-category="mcu" role="tab" aria-selected="false">MCU</button>
+              <button type="button" class="cat-tab" data-category="sensor" role="tab" aria-selected="false">Sensors</button>
+              <button type="button" class="cat-tab" data-category="output" role="tab" aria-selected="false">Output</button>
+              <button type="button" class="cat-tab" data-category="passive" role="tab" aria-selected="false">Passive</button>
+              <button type="button" class="cat-tab" data-category="proto" role="tab" aria-selected="false">Proto</button>
+            </div>
           </div>
 
-          <div id="planner-chat-thread" class="planner-thread" role="log" aria-live="polite" aria-label="AI Project Planner conversation">
+          <div id="component-grid" class="component-grid" role="list" aria-label="Hardware components">
             <!-- Populated by app.js -->
           </div>
-
-          <div class="planner-prompts" aria-label="Starter project prompts">
-            <button type="button" class="chip-btn planner-chip" data-prompt="I want to build a distance alarm with ESP32, HC-SR04 ultrasonic sensor, and a buzzer">ESP32 Distance Alarm</button>
-            <button type="button" class="chip-btn planner-chip" data-prompt="Build an Arduino Uno LED blink circuit with a 220Ω resistor on pin 13">Arduino LED Blink</button>
-            <button type="button" class="chip-btn planner-chip" data-prompt="Build a DHT11 temperature and humidity monitor using ESP32">ESP32 DHT11 Monitor</button>
-            <button type="button" class="chip-btn planner-chip" data-prompt="Build a servo motor sweep controller with Arduino Uno">Servo Sweep</button>
-          </div>
-
-          <form id="planner-form" class="planner-form" novalidate>
-            <label for="planner-input" class="sr-only">Describe your hardware project</label>
-            <input
-              type="text"
-              id="planner-input"
-              class="text-input planner-input"
-              placeholder="e.g., I want to build a distance alarm with ESP32 and ultrasonic sensor..."
-              maxlength="400"
-              autocomplete="off"
-            />
-            <button type="submit" id="planner-send-btn" class="btn btn-primary planner-send-btn">
-              <span id="planner-send-label">Plan Build</span>
-              <span aria-hidden="true">↗</span>
-            </button>
-          </form>
-          <p id="planner-error" class="inline-alert error-alert" role="alert" hidden></p>
-        </section>
-
-        <!-- Step-by-Step Blueprint Preview (shown after AI generates a plan) -->
-        <section id="blueprint-preview-card" class="card blueprint-card" aria-labelledby="blueprint-heading" hidden>
-          <div class="blueprint-header">
-            <div>
-              <p class="eyebrow blueprint-eyebrow">Step-by-Step Blueprint</p>
-              <h3 id="blueprint-heading" class="blueprint-title">Build Plan</h3>
-            </div>
-            <div class="blueprint-header-meta">
-              <span id="blueprint-progress-badge" class="history-count" aria-live="polite">0/0 verified</span>
-              <button type="button" id="blueprint-start-btn" class="btn btn-secondary btn-sm">
-                Inspect Step 1 →
-              </button>
-            </div>
-          </div>
-          <ol id="blueprint-step-list" class="blueprint-list" aria-label="Generated build steps">
-            <!-- Populated by app.js -->
-          </ol>
-          <p class="form-hint blueprint-hint">
-            Tip: Tap any step to make it active before opening the camera. Steps advance automatically once verified.
+          <p id="component-empty-filter" class="component-empty-filter" hidden>
+            No matching components found.
           </p>
-        </section>
 
-        <!-- Project Goal Input -->
-        <div class="card goal-card">
-          <label for="project-goal" class="field-label">Project Goal</label>
-          <input
-            type="text"
-            id="project-goal"
-            class="text-input"
-            placeholder="e.g., Blink an LED on Arduino Uno pin 13 using a 220Ω resistor"
-            autocomplete="off"
-          />
-          <div class="quick-goals" aria-label="Example project goals">
-            <button type="button" class="chip-btn" data-goal="Blink an LED on Arduino Uno pin 13 with a 220Ω resistor">LED Blink</button>
-            <button type="button" class="chip-btn" data-goal="Trigger a buzzer when HC-SR04 detects an object closer than 15 cm">Distance Alarm</button>
-            <button type="button" class="chip-btn" data-goal="Read temperature and humidity from DHT11 on ESP32">DHT11 Monitor</button>
-            <button type="button" class="chip-btn" data-goal="Sweep a servo motor from 0 to 180 degrees with Arduino Uno">Servo Sweep</button>
-          </div>
-        </div>
-
-        <!-- Store-style Component Grid -->
-        <div id="component-grid" class="component-grid" role="list" aria-label="Hardware components">
-          <!-- Populated by app.js -->
-        </div>
-
-        <!-- Add Custom Component -->
-        <form id="custom-item-form" class="card custom-item-card" novalidate>
-          <div class="custom-item-fields">
-            <label for="custom-item-input" class="field-label">Add Custom Item</label>
+          <form id="custom-item-form" class="custom-item-card" novalidate>
+            <label for="custom-item-input" class="field-label">Add Custom Component</label>
             <div class="inline-form-row">
               <input
                 type="text"
                 id="custom-item-input"
                 class="text-input"
-                placeholder="e.g., 10kΩ Potentiometer, Push Button, OLED Display..."
+                placeholder="e.g., 10kΩ Potentiometer, OLED..."
                 maxlength="60"
                 autocomplete="off"
               />
-              <button type="submit" class="btn btn-secondary">
-                + Add Item
-              </button>
+              <button type="submit" class="btn btn-secondary btn-sm">Add</button>
             </div>
             <p id="custom-item-error" class="form-hint error-text" role="alert" hidden></p>
-          </div>
-        </form>
+          </form>
 
-        <!-- Step 1 Sticky Footer CTA -->
-        <div class="action-bar">
-          <div class="selected-preview" id="selected-preview">
-            No components selected yet.
+          <div class="library-footer">
+            <span class="selected-preview" id="selected-preview">No components selected yet.</span>
+            <button type="button" id="clear-cart-btn" class="btn btn-ghost btn-sm" hidden>Clear</button>
           </div>
-          <div class="action-buttons">
-            <button type="button" id="clear-cart-btn" class="btn btn-ghost" hidden>Clear All</button>
-            <button type="button" id="to-camera-btn" class="btn btn-primary">
-              Open Camera Workbench
-              <span aria-hidden="true">→</span>
+        </div>
+      </aside>
+
+      <!-- CENTER WORKSPACE: Prepare / Inspect / Review -->
+      <main class="workspace-center">
+        <!-- STAGE 1: PREPARE -->
+        <section id="step-1" class="step-panel active" aria-labelledby="step-1-heading">
+          <div class="panel-header">
+            <div>
+              <p class="eyebrow">Stage 1 of 3 · Prepare</p>
+              <h2 id="step-1-heading">Project Setup</h2>
+              <p class="panel-desc">Define your circuit objective, select components from the library, and generate a wiring blueprint.</p>
+            </div>
+          </div>
+
+          <!-- Build Planner Card -->
+          <section class="card planner-card" aria-labelledby="planner-heading">
+            <div class="planner-header">
+              <div class="planner-title-group">
+                <div class="planner-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polygon points="12 2 2 7 12 12 22 7 12 2" />
+                    <polyline points="2 17 12 22 22 17" />
+                    <polyline points="2 12 12 17 22 12" />
+                  </svg>
+                </div>
+                <div>
+                  <h3 id="planner-heading" class="planner-title">Build Planner</h3>
+                  <p class="planner-subtitle">Describe your circuit to populate required parts and numbered verification steps.</p>
+                </div>
+              </div>
+              <button type="button" id="reset-plan-btn" class="btn btn-ghost btn-sm" hidden>
+                Reset Plan
+              </button>
+            </div>
+
+            <div id="planner-chat-thread" class="planner-thread" role="log" aria-live="polite" aria-label="Build Planner conversation">
+              <!-- Populated by app.js -->
+            </div>
+
+            <div class="planner-prompts" aria-label="Circuit templates">
+              <span class="templates-label">Templates:</span>
+              <button
+                type="button"
+                class="chip-btn planner-chip"
+                data-prompt="I want to build a distance alarm with ESP32, HC-SR04 ultrasonic sensor, and a buzzer"
+                data-goal="Trigger a buzzer when HC-SR04 detects an object closer than 15 cm on ESP32"
+              >ESP32 Distance Alarm</button>
+              <button
+                type="button"
+                class="chip-btn planner-chip"
+                data-prompt="Build an Arduino Uno LED blink circuit with a 220Ω resistor on pin 13"
+                data-goal="Blink an LED on Arduino Uno pin 13 with a 220Ω resistor"
+              >Arduino LED Blink</button>
+              <button
+                type="button"
+                class="chip-btn planner-chip"
+                data-prompt="Build a DHT11 temperature and humidity monitor using ESP32"
+                data-goal="Read temperature and humidity from DHT11 on ESP32"
+              >ESP32 DHT11 Monitor</button>
+              <button
+                type="button"
+                class="chip-btn planner-chip"
+                data-prompt="Build a servo motor sweep controller with Arduino Uno"
+                data-goal="Sweep a servo motor from 0 to 180 degrees with Arduino Uno"
+              >Servo Sweep</button>
+            </div>
+
+            <form id="planner-form" class="planner-form" novalidate>
+              <label for="planner-input" class="sr-only">Describe your hardware project</label>
+              <input
+                type="text"
+                id="planner-input"
+                class="text-input planner-input"
+                placeholder="Describe your build (e.g., ESP32 with HC-SR04 ultrasonic sensor and active buzzer)..."
+                maxlength="400"
+                autocomplete="off"
+              />
+              <button type="submit" id="planner-send-btn" class="btn btn-primary planner-send-btn">
+                <span id="planner-send-label">Generate Blueprint</span>
+              </button>
+            </form>
+            <p id="planner-error" class="inline-alert error-alert" role="alert" hidden></p>
+          </section>
+
+          <!-- Project Goal Input -->
+          <div class="card goal-card">
+            <label for="project-goal" class="field-label">Project Goal</label>
+            <input
+              type="text"
+              id="project-goal"
+              class="text-input"
+              placeholder="e.g., Blink an LED on Arduino Uno pin 13 using a 220Ω resistor"
+              autocomplete="off"
+            />
+          </div>
+
+          <!-- Numbered Blueprint Steps -->
+          <section id="blueprint-preview-card" class="card blueprint-card" aria-labelledby="blueprint-heading" hidden>
+            <div class="blueprint-header">
+              <div>
+                <p class="eyebrow">Wiring Blueprint</p>
+                <h3 id="blueprint-heading" class="blueprint-title">Build Plan</h3>
+              </div>
+              <div class="blueprint-header-meta">
+                <span id="blueprint-progress-badge" class="mono-badge" aria-live="polite">0/0 verified</span>
+                <button type="button" id="blueprint-start-btn" class="btn btn-secondary btn-sm">
+                  Inspect Step 1
+                </button>
+              </div>
+            </div>
+            <ol id="blueprint-step-list" class="blueprint-list" aria-label="Generated build steps">
+              <!-- Populated by app.js -->
+            </ol>
+            <p class="form-hint">
+              Select any step to target it during camera inspection. Verified steps advance automatically.
+            </p>
+          </section>
+
+          <!-- Stage 1 Action Footer -->
+          <div class="action-bar">
+            <span class="form-hint" style="margin:0;">Ensure power (USB/battery) is disconnected before wiring.</span>
+            <div class="action-buttons">
+              <button type="button" id="to-camera-btn" class="btn btn-primary">
+                Open Inspection Workbench
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                  <polyline points="12 5 19 12 12 19" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- STAGE 2: INSPECT -->
+        <section id="step-2" class="step-panel" aria-labelledby="step-2-heading" hidden>
+          <div class="panel-header">
+            <div>
+              <p class="eyebrow">Stage 2 of 3 · Inspect</p>
+              <h2 id="step-2-heading">Inspection Workbench</h2>
+              <p class="panel-desc">Position camera flat above the breadboard with even lighting and capture a clear frame.</p>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" data-step-target="1">
+              Edit Project Setup
             </button>
           </div>
-        </div>
-      </section>
 
-      <!-- STEP 2: LIVE CAMERA WORKBENCH -->
-      <section id="step-2" class="step-panel" aria-labelledby="step-2-heading" hidden>
-        <div class="panel-header">
-          <div>
-            <p class="eyebrow">Step 2 of 3</p>
-            <h2 id="step-2-heading">Live Camera Workbench</h2>
-            <p class="panel-desc">Hold your camera flat above the breadboard and capture a sharp snapshot.</p>
-          </div>
-          <button type="button" class="btn btn-ghost btn-sm" data-step-target="1">
-            ← Edit Parts
-          </button>
-        </div>
-
-        <!-- Active Build Context Strip -->
-        <div class="context-strip">
-          <div class="context-item">
-            <span class="context-label">Goal</span>
-            <span id="context-goal-text" class="context-value">Not set</span>
-          </div>
-          <div class="context-item">
-            <span class="context-label">Parts</span>
-            <span id="context-parts-text" class="context-value">None selected</span>
-          </div>
-        </div>
-
-        <!-- Active Blueprint Step Banner (shown when a plan exists) -->
-        <div id="active-step-banner" class="card active-step-banner" aria-live="polite" hidden>
-          <div class="active-step-top">
-            <div class="active-step-meta">
-              <span id="active-step-pill" class="active-step-pill">Step 1 of 1</span>
-              <h3 id="active-step-title" class="active-step-title">Mount board</h3>
+          <!-- Active Build Context Strip -->
+          <div class="context-strip">
+            <div class="context-item">
+              <span class="context-label">Goal</span>
+              <span id="context-goal-text" class="context-value">Not set</span>
             </div>
-            <div class="active-step-nav">
-              <button type="button" id="prev-blueprint-step-btn" class="btn btn-ghost btn-sm" aria-label="Previous blueprint step">← Prev</button>
-              <button type="button" id="next-blueprint-step-btn" class="btn btn-ghost btn-sm" aria-label="Next blueprint step">Next →</button>
+            <div class="context-item">
+              <span class="context-label">Parts</span>
+              <span id="context-parts-text" class="context-value">None selected</span>
             </div>
           </div>
-          <p id="active-step-instruction" class="active-step-instruction"></p>
-          <p id="active-step-hint" class="active-step-hint"></p>
-        </div>
 
-        <!-- Camera Viewport Card -->
-        <div class="card camera-card">
-          <div class="viewport-wrapper" id="viewport-wrapper">
-            <video
-              id="camera-video"
-              autoplay
-              playsinline
-              muted
-              aria-label="Live camera preview of your hardware setup"
-            ></video>
+          <!-- Camera Viewport & Instrumentation Controls -->
+          <div class="card camera-card">
+            <div class="camera-topbar">
+              <div id="camera-status-badge" class="camera-state-pill state-paused" aria-live="polite">
+                <span class="camera-state-dot" aria-hidden="true"></span>
+                <span id="camera-status-label">PAUSED</span>
+              </div>
 
-            <!-- Frozen Snapshot Preview while analyzing -->
-            <img
-              id="snapshot-preview"
-              alt="Captured circuit snapshot"
-              hidden
-            />
+              <div class="camera-secondary-controls">
+                <button
+                  type="button"
+                  id="alignment-toggle-btn"
+                  class="overlays-toggle-btn"
+                  aria-pressed="false"
+                  title="Toggle breadboard alignment guides"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="1" />
+                    <line x1="3" y1="9" x2="21" y2="9" />
+                    <line x1="3" y1="15" x2="21" y2="15" />
+                    <line x1="12" y1="3" x2="12" y2="21" />
+                  </svg>
+                  <span id="alignment-toggle-label">Guides OFF</span>
+                </button>
 
-            <!-- AI Visual Part Highlighting & Bounding Box Layer -->
-            <div id="camera-overlay-layer" class="highlight-overlay-layer" aria-hidden="true"></div>
-
-            <!-- Clean Framing Corners -->
-            <div class="frame-guides" aria-hidden="true">
-              <span class="corner tl"></span>
-              <span class="corner tr"></span>
-              <span class="corner bl"></span>
-              <span class="corner br"></span>
+                <button
+                  type="button"
+                  id="overlays-toggle-btn"
+                  class="overlays-toggle-btn is-on"
+                  aria-pressed="true"
+                  title="Show or hide detection overlays"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="4 3" />
+                    <circle cx="12" cy="12" r="2.5" />
+                  </svg>
+                  <span id="overlays-toggle-label">Overlays ON</span>
+                </button>
+              </div>
             </div>
 
-            <!-- Top-down Lighting Tip Overlay -->
-            <div class="lighting-overlay" id="lighting-overlay">
-              <svg class="tip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="4" />
-                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-              </svg>
-              <span><strong>Top-down tip:</strong> Hold camera flat above the breadboard, use bright even light, and spread overlapping wires apart.</span>
+            <div class="viewport-wrapper" id="viewport-wrapper">
+              <video
+                id="camera-video"
+                autoplay
+                playsinline
+                muted
+                aria-label="Live camera preview of your hardware setup"
+              ></video>
+
+              <img
+                id="snapshot-preview"
+                alt="Captured circuit snapshot"
+                hidden
+              />
+
+              <!-- Real-analysis detection overlay layer -->
+              <div id="camera-overlay-layer" class="highlight-overlay-layer" aria-hidden="true"></div>
+
+              <!-- Optional Breadboard Alignment Guides -->
+              <div id="alignment-guides-layer" class="alignment-guides-layer" aria-hidden="true" hidden>
+                <div class="alignment-rail-top"></div>
+                <div class="alignment-centerline-h"></div>
+                <div class="alignment-centerline-v"></div>
+                <div class="alignment-rail-bottom"></div>
+                <span class="alignment-label">ALIGN BREADBOARD RAILS</span>
+              </div>
+
+              <!-- Framing Corners -->
+              <div class="frame-guides" aria-hidden="true">
+                <span class="corner tl"></span>
+                <span class="corner tr"></span>
+                <span class="corner bl"></span>
+                <span class="corner br"></span>
+              </div>
+
+              <!-- Top-down Lighting Tip -->
+              <div class="lighting-overlay" id="lighting-overlay">
+                <svg class="tip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+                </svg>
+                <span>Hold camera parallel to breadboard, avoid glare, and separate overlapping jumper wires.</span>
+              </div>
+
+              <!-- Live Tripod Indicator -->
+              <div id="handsfree-live-pill" class="handsfree-live-pill" aria-live="polite" hidden>
+                <span class="live-dot" aria-hidden="true"></span>
+                <span id="handsfree-live-pill-text">AUTO-SCAN LIVE</span>
+              </div>
+
+              <!-- Camera State Overlay (Paused / Permission Denied / Offline / Error) -->
+              <div class="camera-state-overlay" id="camera-state-overlay">
+                <div class="camera-state-box">
+                  <p id="camera-state-title" class="state-title">Camera paused</p>
+                  <p id="camera-state-message" class="state-msg">
+                    Start your camera to inspect the circuit live, or upload a top-down photograph.
+                  </p>
+                  <div class="state-actions">
+                    <button type="button" id="retry-camera-btn" class="btn btn-primary btn-sm">
+                      Start Camera
+                    </button>
+                    <label class="btn btn-secondary btn-sm file-upload-label">
+                      Upload Photo
+                      <input type="file" id="fallback-file-input" accept="image/*" capture="environment" hidden />
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Analyzing Overlay -->
+              <div class="analyzing-overlay" id="analyzing-overlay" hidden aria-live="assertive">
+                <div class="spinner" aria-hidden="true"></div>
+                <p class="analyzing-title">Inspecting circuit...</p>
+                <p class="analyzing-sub">Checking pin routing, component polarity, and visible hazards.</p>
+              </div>
             </div>
 
-            <!-- Live Hands-Free Indicator Pill (shown only during Tripod Mode) -->
-            <div id="handsfree-live-pill" class="handsfree-live-pill" aria-live="polite" hidden>
-              <span class="live-dot" aria-hidden="true"></span>
-              <span id="handsfree-live-pill-text">TRIPOD LIVE</span>
+            <canvas id="capture-canvas" hidden></canvas>
+
+            <!-- Live Wiring Guide Feedback Bar (for Hands-Free Mode) -->
+            <div id="live-coach-bar" class="live-coach-bar" aria-live="polite" hidden>
+              <div class="live-coach-head">
+                <div class="live-coach-status">
+                  <span id="live-coach-icon" class="live-coach-icon" aria-hidden="true"></span>
+                  <span id="live-coach-kicker" class="live-coach-kicker">Wiring Guide</span>
+                  <span id="live-coach-time" class="timestamp-text"></span>
+                </div>
+                <button type="button" id="live-coach-dismiss-btn" class="live-coach-dismiss" aria-label="Dismiss wiring guide feedback">×</button>
+              </div>
+              <div id="live-coach-safety" class="live-coach-safety" role="alert" hidden></div>
+              <p id="live-coach-instruction" class="live-coach-instruction"></p>
+              <p id="live-coach-issue" class="live-coach-issue" hidden></p>
             </div>
 
-            <!-- Camera Placeholder / Error Overlay -->
-            <div class="camera-state-overlay" id="camera-state-overlay">
-              <div class="camera-state-box">
-                <p id="camera-state-title" class="state-title">Camera ready</p>
-                <p id="camera-state-message" class="state-msg">
-                  Tap "Start Camera" to inspect your circuit using your rear camera or webcam.
-                </p>
-                <div class="state-actions">
-                  <button type="button" id="retry-camera-btn" class="btn btn-primary btn-sm">
+            <!-- Grouped Instrumentation Controls -->
+            <div class="camera-toolbar-group">
+              <div class="camera-controls">
+                <div class="camera-secondary-controls">
+                  <button type="button" id="toggle-camera-btn" class="btn btn-secondary btn-sm">
                     Start Camera
                   </button>
-                  <label class="btn btn-secondary btn-sm file-upload-label">
-                    Upload Photo
-                    <input type="file" id="fallback-file-input" accept="image/*" capture="environment" hidden />
+                  <label class="btn btn-ghost btn-sm file-upload-label">
+                    Upload Snapshot
+                    <input type="file" id="toolbar-file-input" accept="image/*" hidden />
                   </label>
+                </div>
+
+                <button type="button" id="check-setup-btn" class="btn btn-primary btn-lg" disabled>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                    <circle cx="12" cy="13" r="4" />
+                  </svg>
+                  Inspect Circuit
+                </button>
+              </div>
+
+              <!-- Hands-Free & Voice Controls -->
+              <div id="handsfree-bar" class="handsfree-bar" role="region" aria-label="Hands-free and voice controls">
+                <div class="handsfree-controls-left">
+                  <button type="button" id="handsfree-toggle-btn" class="btn btn-secondary btn-sm handsfree-toggle-btn" disabled>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polygon points="5 3 19 12 5 21 5 3" />
+                    </svg>
+                    <span id="handsfree-toggle-label">Start Hands-Free</span>
+                  </button>
+
+                  <label class="handsfree-interval-wrap" for="handsfree-interval-select">
+                    <span>Interval</span>
+                    <select id="handsfree-interval-select" class="handsfree-select" aria-label="Hands-free scan interval">
+                      <option value="4">4s</option>
+                      <option value="6" selected>6s</option>
+                      <option value="8">8s</option>
+                    </select>
+                  </label>
+
+                  <label class="handsfree-voice-chip" title="Toggle spoken wiring guidance">
+                    <input type="checkbox" id="handsfree-voice-toggle" checked />
+                    <span>Voice</span>
+                  </label>
+                </div>
+
+                <div id="handsfree-status-badge" class="handsfree-status-badge" aria-live="polite">
+                  <svg class="handsfree-ring" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle class="ring-track" cx="12" cy="12" r="9" />
+                    <circle id="handsfree-ring-progress" class="ring-progress" cx="12" cy="12" r="9" />
+                  </svg>
+                  <span id="handsfree-status-text">Paused</span>
                 </div>
               </div>
             </div>
 
-            <!-- Analyzing Spinner Overlay -->
-            <div class="analyzing-overlay" id="analyzing-overlay" hidden aria-live="assertive">
-              <div class="spinner" aria-hidden="true"></div>
-              <p class="analyzing-title">Inspecting your setup...</p>
-              <p class="analyzing-sub">Checking pin connections, polarity, and safety hazards.</p>
-            </div>
+            <p id="camera-error-banner" class="inline-alert error-alert" role="alert" hidden></p>
           </div>
-
-          <!-- Hidden canvas used to capture JPEG base64 snapshot -->
-          <canvas id="capture-canvas" hidden></canvas>
-
-          <!-- Live AI Coach Feedback Bar (Hands-Free Tripod Mode keeps user in Step 2) -->
-          <div id="live-coach-bar" class="live-coach-bar" aria-live="polite" hidden>
-            <div class="live-coach-head">
-              <div class="live-coach-status">
-                <span id="live-coach-icon" class="live-coach-icon" aria-hidden="true"></span>
-                <span id="live-coach-kicker" class="live-coach-kicker">AI Coach</span>
-                <span id="live-coach-time" class="timestamp-text"></span>
-              </div>
-              <button type="button" id="live-coach-dismiss-btn" class="live-coach-dismiss" aria-label="Dismiss live coach feedback">×</button>
-            </div>
-            <div id="live-coach-safety" class="live-coach-safety" role="alert" hidden></div>
-            <p id="live-coach-instruction" class="live-coach-instruction"></p>
-            <p id="live-coach-issue" class="live-coach-issue" hidden></p>
-          </div>
-
-          <!-- Hands-Free Tripod Mode Bar -->
-          <div id="handsfree-bar" class="handsfree-bar" role="region" aria-label="Hands-Free Tripod Mode controls">
-            <div class="handsfree-controls-left">
-              <button type="button" id="handsfree-toggle-btn" class="btn btn-secondary btn-sm handsfree-toggle-btn" disabled>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <polygon points="5 3 19 12 5 21 5 3" />
-                </svg>
-                <span id="handsfree-toggle-label">Start Hands-Free</span>
-              </button>
-
-              <label class="handsfree-interval-wrap" for="handsfree-interval-select">
-                <span class="handsfree-interval-label">Every</span>
-                <select id="handsfree-interval-select" class="handsfree-select" aria-label="Hands-free scan interval">
-                  <option value="4">4s</option>
-                  <option value="6" selected>6s</option>
-                  <option value="8">8s</option>
-                </select>
-              </label>
-
-              <label class="handsfree-voice-chip" title="Toggle automatic voice coaching">
-                <input type="checkbox" id="handsfree-voice-toggle" checked />
-                <span>Voice</span>
-              </label>
-
-              <button
-                type="button"
-                id="overlays-toggle-btn"
-                class="overlays-toggle-btn is-on"
-                aria-pressed="true"
-                title="Show or hide AI bounding box overlays"
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="4 3" />
-                  <circle cx="12" cy="12" r="2.5" />
-                </svg>
-                <span id="overlays-toggle-label">Overlays ON</span>
-              </button>
-            </div>
-
-            <div id="handsfree-status-badge" class="handsfree-status-badge" aria-live="polite">
-              <svg class="handsfree-ring" viewBox="0 0 24 24" aria-hidden="true">
-                <circle class="ring-track" cx="12" cy="12" r="9" />
-                <circle id="handsfree-ring-progress" class="ring-progress" cx="12" cy="12" r="9" />
-              </svg>
-              <span id="handsfree-status-text">Paused</span>
-            </div>
-          </div>
-
-          <!-- Camera Controls -->
-          <div class="camera-controls">
-            <div class="camera-secondary-controls">
-              <button type="button" id="toggle-camera-btn" class="btn btn-secondary btn-sm">
-                Start Camera
-              </button>
-              <label class="btn btn-ghost btn-sm file-upload-label">
-                Upload Snapshot
-                <input type="file" id="toolbar-file-input" accept="image/*" hidden />
-              </label>
-            </div>
-
-            <button type="button" id="check-setup-btn" class="btn btn-primary btn-lg" disabled>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-                <circle cx="12" cy="13" r="4" />
-              </svg>
-              Check My Setup
-            </button>
-          </div>
-
-          <p id="camera-error-banner" class="inline-alert error-alert" role="alert" hidden></p>
-        </div>
-      </section>
-
-      <!-- STEP 3: FEEDBACK & VOICE -->
-      <section id="step-3" class="step-panel" aria-labelledby="step-3-heading" hidden>
-        <div class="panel-header">
-          <div>
-            <p class="eyebrow">Step 3 of 3</p>
-            <h2 id="step-3-heading">Inspection Feedback</h2>
-            <p class="panel-desc">Review status, safety checks, and spoken next-step guidance.</p>
-          </div>
-          <div class="voice-toggle-wrap">
-            <label class="toggle-switch">
-              <input type="checkbox" id="auto-speak-toggle" checked />
-              <span class="toggle-slider" aria-hidden="true"></span>
-              <span class="toggle-label">Auto-speak</span>
-            </label>
-          </div>
-        </div>
-
-        <div class="feedback-layout">
-          <!-- Status & Instruction Card -->
-          <div id="status-card" class="card status-card status-pending" aria-live="polite">
-            <div class="status-header">
-              <div class="status-icon-wrap" id="status-icon" aria-hidden="true"></div>
-              <div>
-                <p class="status-kicker" id="status-kicker">Waiting for snapshot</p>
-                <h3 id="status-title" class="status-title">No inspection yet</h3>
-              </div>
-            </div>
-
-            <!-- Active Blueprint Step Result Banner (shown when checking a blueprint step) -->
-            <div id="feedback-step-banner" class="feedback-step-banner" hidden>
-              <span id="feedback-step-label" class="feedback-step-badge">Step 1</span>
-              <span id="feedback-step-name" class="feedback-step-name"></span>
-            </div>
-
-            <!-- Safety Warning Banner (shown prominently when present) -->
-            <div id="safety-warning-box" class="safety-banner" role="alert" hidden>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                <line x1="12" y1="9" x2="12" y2="13" />
-                <line x1="12" y1="17" x2="12.01" y2="17" />
-              </svg>
-              <div>
-                <strong class="safety-heading">Safety Warning</strong>
-                <p id="safety-warning-text"></p>
-              </div>
-            </div>
-
-            <!-- Detected Issue Block -->
-            <div class="feedback-block">
-              <span class="feedback-label">Detected Issue</span>
-              <p id="detected-issue-text" class="feedback-body">
-                Capture a snapshot on the Camera Workbench to inspect your setup.
-              </p>
-            </div>
-
-            <!-- Next Instruction Block -->
-            <div class="feedback-block instruction-block">
-              <span class="feedback-label">Next Instruction</span>
-              <p id="next-instruction-text" class="feedback-instruction">
-                —
-              </p>
-            </div>
-
-            <!-- Up Next Blueprint Step Preview (shown when step passes) -->
-            <div id="next-step-preview-box" class="next-step-box" hidden>
-              <div class="next-step-box-head">
-                <span id="next-step-badge" class="feedback-label">Up Next</span>
-                <span id="next-step-title" class="next-step-title"></span>
-              </div>
-              <p id="next-step-instruction" class="next-step-instruction"></p>
-            </div>
-
-            <!-- Voice & Retake Actions -->
-            <div class="feedback-actions">
-              <button type="button" id="speak-btn" class="btn btn-secondary" disabled>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-                </svg>
-                <span id="speak-btn-label">Read Aloud</span>
-              </button>
-              <button type="button" id="stop-speak-btn" class="btn btn-ghost" hidden>
-                Stop Voice
-              </button>
-              <button type="button" id="recheck-prev-step-btn" class="btn btn-ghost" hidden>
-                Re-check Step
-              </button>
-              <button type="button" id="scan-again-btn" class="btn btn-primary">
-                Check Again
-              </button>
-            </div>
-            <p id="voice-status-note" class="form-hint" hidden></p>
-          </div>
-
-          <!-- Captured Snapshot Reference -->
-          <div class="card snapshot-card">
-            <div class="snapshot-card-head">
-              <span class="feedback-label">Analyzed Snapshot</span>
-              <span id="snapshot-timestamp" class="timestamp-text"></span>
-            </div>
-            <div class="snapshot-frame">
-              <img id="feedback-snapshot-img" alt="Last analyzed hardware circuit snapshot" hidden />
-              <div id="snapshot-overlay-layer" class="highlight-overlay-layer" aria-hidden="true"></div>
-              <div id="feedback-snapshot-empty" class="snapshot-empty">
-                No snapshot captured yet.
-              </div>
-            </div>
-            <div class="snapshot-meta">
-              <p><strong>Safety habit:</strong> Always disconnect USB or battery power before moving jumper wires, and verify VCC and GND pins.</p>
-            </div>
-          </div>
-        </div>
-
-        <!-- Step History & Checklist (persisted in localStorage) -->
-        <section class="card history-card" aria-labelledby="history-heading">
-          <div class="history-header">
-            <div class="history-title-group">
-              <h3 id="history-heading" class="history-title">Step History &amp; Checklist</h3>
-              <span id="history-count-badge" class="history-count" aria-live="polite">0 verified</span>
-            </div>
-            <button type="button" id="clear-history-btn" class="btn btn-ghost btn-sm" hidden>
-              Clear History
-            </button>
-          </div>
-          <p id="history-empty-state" class="history-empty">
-            Verified setup steps (<strong>Setup Looks Good</strong>) will automatically be logged here and saved in your browser.
-          </p>
-          <ul id="step-history-list" class="history-list" aria-label="Verified step checklist">
-            <!-- Populated by app.js -->
-          </ul>
         </section>
-      </section>
-    </main>
 
-    <footer class="app-footer">
-      <p>Requests route securely through <code>/.netlify/functions/analyze</code> — your API key stays server-side.</p>
+        <!-- STAGE 3: REVIEW -->
+        <section id="step-3" class="step-panel" aria-labelledby="step-3-heading" hidden>
+          <div class="panel-header">
+            <div>
+              <p class="eyebrow">Stage 3 of 3 · Review</p>
+              <h2 id="step-3-heading">Inspection Report</h2>
+              <p class="panel-desc">Structured verification findings, corrections, and next step.</p>
+            </div>
+            <div class="voice-toggle-wrap">
+              <label class="toggle-switch">
+                <input type="checkbox" id="auto-speak-toggle" checked />
+                <span class="toggle-slider" aria-hidden="true"></span>
+                <span class="toggle-label">Auto-speak</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="feedback-layout">
+            <!-- Engineering Report Card -->
+            <div id="status-card" class="card status-card status-pending" aria-live="polite">
+              <div class="status-header">
+                <div class="status-icon-wrap" id="status-icon" aria-hidden="true"></div>
+                <div>
+                  <p class="status-kicker" id="status-kicker">Awaiting inspection</p>
+                  <h3 id="status-title" class="status-title">No inspection report yet</h3>
+                </div>
+              </div>
+
+              <div id="feedback-step-banner" class="feedback-step-banner" hidden>
+                <span id="feedback-step-label" class="feedback-step-badge">Step 1</span>
+                <span id="feedback-step-name" class="feedback-step-name"></span>
+              </div>
+
+              <div id="safety-warning-box" class="safety-banner" role="alert" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                  <line x1="12" y1="9" x2="12" y2="13" />
+                  <line x1="12" y1="17" x2="12.01" y2="17" />
+                </svg>
+                <div>
+                  <strong class="safety-heading">Electrical Safety Warning</strong>
+                  <p id="safety-warning-text"></p>
+                </div>
+              </div>
+
+              <!-- Structured Engineering Report Sections -->
+              <div class="report-sections">
+                <div class="report-section report-section-verified">
+                  <span class="report-section-label">Verified Connections</span>
+                  <ul id="report-verified-list" class="report-list">
+                    <li>No snapshot inspected yet.</li>
+                  </ul>
+                </div>
+
+                <div class="report-section report-section-problems">
+                  <span class="report-section-label">Suspected Problems</span>
+                  <ul id="report-problems-list" class="report-list">
+                    <li>None reported.</li>
+                  </ul>
+                  <p id="detected-issue-text" class="sr-only">Capture a snapshot on the Inspection Workbench.</p>
+                </div>
+
+                <div class="report-section report-section-unverified">
+                  <span class="report-section-label">Unverified Connections</span>
+                  <ul id="report-unverified-list" class="report-list">
+                    <li>Run an inspection to evaluate circuit connections.</li>
+                  </ul>
+                </div>
+              </div>
+
+              <!-- Corrections & Next Step -->
+              <div class="feedback-block instruction-block">
+                <span class="feedback-label">Corrections &amp; Next Action</span>
+                <p id="next-instruction-text" class="feedback-instruction">—</p>
+              </div>
+
+              <div id="next-step-preview-box" class="next-step-box" hidden>
+                <div class="next-step-box-head">
+                  <span id="next-step-badge" class="feedback-label">Next Step</span>
+                  <span id="next-step-title" class="next-step-title"></span>
+                </div>
+                <p id="next-step-instruction" class="next-step-instruction"></p>
+              </div>
+
+              <!-- Explicit Electrical Safety Disclaimer -->
+              <div class="safety-disclaimer" role="note">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10" />
+                  <line x1="12" y1="8" x2="12" y2="12" />
+                  <line x1="12" y1="16" x2="12.01" y2="16" />
+                </svg>
+                <span>
+                  <strong>Important:</strong> A photograph alone does not certify electrical safety. Always verify continuity, polarity, and voltage levels with a multimeter before applying power.
+                </span>
+              </div>
+
+              <div class="feedback-actions">
+                <button type="button" id="speak-btn" class="btn btn-secondary" disabled>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                    <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+                  </svg>
+                  <span id="speak-btn-label">Read Aloud</span>
+                </button>
+                <button type="button" id="stop-speak-btn" class="btn btn-ghost" hidden>Stop Voice</button>
+                <button type="button" id="recheck-prev-step-btn" class="btn btn-ghost" hidden>Re-check Step</button>
+                <button type="button" id="scan-again-btn" class="btn btn-primary">Inspect Again</button>
+              </div>
+              <p id="voice-status-note" class="form-hint" hidden></p>
+            </div>
+
+            <!-- Analyzed Snapshot Reference -->
+            <div class="card snapshot-card">
+              <div class="snapshot-card-head">
+                <span class="feedback-label">Analyzed Snapshot</span>
+                <span id="snapshot-timestamp" class="timestamp-text"></span>
+              </div>
+              <div class="snapshot-frame">
+                <img id="feedback-snapshot-img" alt="Last analyzed hardware circuit snapshot" hidden />
+                <div id="snapshot-overlay-layer" class="highlight-overlay-layer" aria-hidden="true"></div>
+                <div id="feedback-snapshot-empty" class="snapshot-empty">No snapshot captured yet.</div>
+              </div>
+              <div class="snapshot-meta">
+                <p><strong>Bench discipline:</strong> Disconnect power before moving jumper leads, and double-check VCC/GND rails.</p>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- RIGHT RAIL: Wiring Guide & Verification Log -->
+      <aside class="rail rail-right" id="rail-right" aria-label="Wiring Guide and Verification Log">
+        <div class="rail-header">
+          <div class="rail-title-group">
+            <h2 class="rail-title">Wiring Guide &amp; Progress</h2>
+          </div>
+          <button
+            type="button"
+            id="rail-right-toggle"
+            class="rail-collapse-btn"
+            aria-expanded="true"
+            aria-controls="rail-right-body"
+            aria-label="Toggle Wiring Guide and Progress"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="rail-body" id="rail-right-body">
+          <!-- Active Wiring Instruction -->
+          <div class="rail-section">
+            <div class="rail-section-head">
+              <h3 class="rail-section-title">Wiring Guide</h3>
+            </div>
+
+            <div id="active-step-banner" class="active-step-banner" aria-live="polite" hidden>
+              <div class="active-step-top">
+                <div>
+                  <span id="active-step-pill" class="active-step-pill">Step 1 of 1</span>
+                  <h4 id="active-step-title" class="active-step-title">Mount board</h4>
+                </div>
+                <div class="active-step-nav">
+                  <button type="button" id="prev-blueprint-step-btn" class="btn btn-ghost btn-sm" aria-label="Previous blueprint step">Prev</button>
+                  <button type="button" id="next-blueprint-step-btn" class="btn btn-ghost btn-sm" aria-label="Next blueprint step">Next</button>
+                </div>
+              </div>
+              <p id="active-step-instruction" class="active-step-instruction"></p>
+              <p id="active-step-hint" class="active-step-hint"></p>
+            </div>
+
+            <p id="rail-guide-empty" class="rail-guide-empty">
+              Generate a blueprint in Prepare to follow step-by-step wiring instructions here.
+            </p>
+          </div>
+
+          <!-- Verification Log -->
+          <div class="rail-section">
+            <div class="rail-section-head">
+              <h3 id="history-heading" class="rail-section-title">Verification Log</h3>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span id="history-count-badge" class="mono-badge" aria-live="polite">0 verified</span>
+                <button type="button" id="clear-history-btn" class="btn btn-ghost btn-sm" hidden>Clear</button>
+              </div>
+            </div>
+            <p id="history-empty-state" class="history-empty">
+              Verified circuit steps are logged here and persisted locally.
+            </p>
+            <ul id="step-history-list" class="history-list" aria-label="Verified step checklist">
+              <!-- Populated by app.js -->
+            </ul>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Minimal Bottom Status Bar -->
+    <footer class="status-bar" aria-label="Workbench status">
+      <div class="status-bar-left">
+        <span class="status-bar-item">
+          <span id="status-network-dot" class="status-dot" aria-hidden="true"></span>
+          <span id="status-network-text">Online</span>
+        </span>
+        <span class="status-bar-item" id="status-stage-text">Stage 1: Prepare</span>
+        <span class="status-bar-item" id="status-camera-text">Camera: Paused</span>
+        <span class="status-bar-item" id="status-sync-text">Sync: Local</span>
+      </div>
+      <div class="status-bar-right">
+        <span>Disconnect power before modifying wiring</span>
+      </div>
     </footer>
   </div>
 
-  <!-- Auth Modal (Sign In / Sign Up / Guest) -->
+  <!-- Auth Modal -->
   <div id="auth-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title" hidden>
     <div class="modal-card">
       <div class="modal-header">
         <div>
           <p class="eyebrow">Cloud Sync</p>
-          <h2 id="auth-modal-title" class="modal-title">Save Your Builds</h2>
+          <h2 id="auth-modal-title" class="modal-title">Save Your Projects</h2>
         </div>
         <button type="button" id="close-auth-btn" class="modal-close-btn" aria-label="Close sign-in dialog">×</button>
       </div>
 
       <div id="auth-unconfigured-note" class="modal-notice" hidden>
-        Cloud sync is not configured on this deployment yet (<code>SUPABASE_URL</code> / <code>SUPABASE_ANON_KEY</code>). You can keep building in <strong>Guest mode</strong> — everything is saved locally in your browser.
+        Cloud sync is not enabled on this workspace. You can continue in <strong>Guest mode</strong> — your projects and verification logs are saved locally in your browser.
       </div>
 
       <div id="auth-mode-tabs" class="auth-tabs" role="tablist" aria-label="Authentication mode">
@@ -609,33 +787,33 @@
       <div class="modal-divider"><span>or</span></div>
 
       <button type="button" id="auth-guest-btn" class="btn btn-ghost modal-guest-btn">
-        Continue as Guest (localStorage)
+        Continue as Guest (Local Storage)
       </button>
     </div>
   </div>
 
-  <!-- My Builds Drawer / Modal -->
+  <!-- Saved Projects Drawer -->
   <div id="builds-modal" class="drawer-backdrop" role="dialog" aria-modal="true" aria-labelledby="builds-modal-title" hidden>
     <aside class="drawer-panel">
       <div class="modal-header drawer-header">
         <div>
-          <p class="eyebrow">Cloud History</p>
-          <h2 id="builds-modal-title" class="modal-title">My Builds</h2>
+          <p class="eyebrow">Cloud Workspace</p>
+          <h2 id="builds-modal-title" class="modal-title">Saved Projects</h2>
         </div>
         <div class="drawer-header-actions">
-          <button type="button" id="refresh-builds-btn" class="btn btn-ghost btn-sm" aria-label="Refresh saved builds">
+          <button type="button" id="refresh-builds-btn" class="btn btn-ghost btn-sm" aria-label="Refresh saved projects">
             Refresh
           </button>
-          <button type="button" id="close-builds-btn" class="modal-close-btn" aria-label="Close My Builds drawer">×</button>
+          <button type="button" id="close-builds-btn" class="modal-close-btn" aria-label="Close Saved Projects drawer">×</button>
         </div>
       </div>
 
       <div class="drawer-body">
         <p id="builds-error" class="inline-alert error-alert" role="alert" hidden></p>
-        <p id="builds-loading" class="builds-state-msg" hidden>Loading your saved builds...</p>
+        <p id="builds-loading" class="builds-state-msg" hidden>Loading saved projects...</p>
         <div id="builds-empty" class="builds-empty" hidden>
-          <p class="builds-empty-title">No saved builds yet</p>
-          <p class="builds-empty-sub">Generate a blueprint in Step 1 using the AI Project Planner and it will automatically sync here.</p>
+          <p class="builds-empty-title">No saved projects yet</p>
+          <p class="builds-empty-sub">Generate a blueprint in Prepare to automatically sync it here.</p>
         </div>
         <ul id="builds-list" class="builds-list" aria-label="Saved cloud projects">
           <!-- Populated by app.js -->
